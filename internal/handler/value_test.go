@@ -36,7 +36,7 @@ func TestValueHandler(t *testing.T) {
 			storage.AddCounter("PollCount", 3)
 			storage.AddCounter("zero", 0)
 
-			h := NewHandler(service.NewMetrics(storage))
+			h := NewHandler(service.NewMetrics(storage), nil)
 
 			router := chi.NewRouter()
 			router.Get("/value/{type}/{name}", h.ValueHandler)
@@ -60,7 +60,7 @@ func TestValueJSONHandler(t *testing.T) {
 	storage.AddCounter("PollCount", 2)
 	storage.AddCounter("PollCount", 3)
 
-	h := NewHandler(service.NewMetrics(storage))
+	h := NewHandler(service.NewMetrics(storage), nil)
 	router := chi.NewRouter()
 	router.Post("/value", h.ValueJSONHandler)
 
@@ -95,7 +95,7 @@ func TestValueJSONHandler(t *testing.T) {
 func TestUpdateJSONHandlerCounter(t *testing.T) {
 	storage := repository.NewMemStorage()
 	storage.AddCounter("PollCount", 10)
-	h := NewHandler(service.NewMetrics(storage))
+	h := NewHandler(service.NewMetrics(storage), nil)
 
 	body := strings.NewReader(`{"id":"PollCount","type":"counter","delta":5}`)
 	req := httptest.NewRequest(http.MethodPost, "/update", body)

@@ -56,7 +56,7 @@ func TestListHandler(t *testing.T) {
 				storage.AddCounter(name, value)
 			}
 
-			h := NewHandler(service.NewMetrics(storage))
+			h := NewHandler(service.NewMetrics(storage), nil)
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 			response := httptest.NewRecorder()
 

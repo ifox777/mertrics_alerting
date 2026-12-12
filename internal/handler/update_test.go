@@ -71,7 +71,7 @@ func TestUpdateHandler(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			spy := &storageSpy{}
 
-			handler := NewHandler(service.NewMetrics(spy))
+			handler := NewHandler(service.NewMetrics(spy), nil)
 			router := chi.NewRouter()
 			router.Post("/update/*", handler.UpdateHandler)
 

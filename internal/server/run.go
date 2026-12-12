@@ -14,6 +14,7 @@ import (
 	"github.com/ifox777/metrics-alerting/internal/handler"
 	"github.com/ifox777/metrics-alerting/internal/repository"
 	"github.com/ifox777/metrics-alerting/internal/service"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
@@ -45,6 +46,14 @@ func Run(cfg config.ServerConfig) error {
 		return fmt.Errorf("create HTTP logger: %w", err)
 	}
 	defer func() { _ = logger.Sync() }()
+	var db *pgxpool.Pool
+	if cfg.DatabaseDSN != "" {
+		db, err = pgxpool.New(ctx, cfg.DatabaseDSN)
+		if err != nil {
+			return fmt.Errorf("create database connrction: %w", err)
+		}
+		defer db.Close()
+	}
 
 	storage := repository.NewMemStorage()
 	if cfg.Restore {
@@ -61,7 +70,7 @@ func Run(cfg config.ServerConfig) error {
 			path:    cfg.FileStoragePath,
 		}
 	}
-	handler := handler.NewHandler(api)
+	handler := handler.NewHandler(api, db)
 
 	server.Addr = cfg.Address
 	server.Handler = newRouter(handler, logger)

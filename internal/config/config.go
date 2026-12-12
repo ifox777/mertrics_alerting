@@ -14,6 +14,7 @@ type ServerConfig struct {
 	StoreInterval   time.Duration
 	FileStoragePath string
 	Restore         bool
+	DatabaseDSN     string
 }
 
 type AgentConfig struct {
@@ -27,6 +28,7 @@ func ParseServer(args []string) (ServerConfig, error) {
 	address := fs.String("a", "localhost:8080", "server address")
 	interval := fs.String("i", "300", "store interval in seconds")
 	filePath := fs.String("f", "metrics.json", "metrics storage file")
+	databaseDSN := fs.String("d", "", "database destination")
 	restore := fs.Bool("r", true, "restore metrics from file on startup")
 
 	if err := fs.Parse(args); err != nil {
@@ -52,12 +54,16 @@ func ParseServer(args []string) (ServerConfig, error) {
 		StoreInterval:   time.Duration(seconds) * time.Second,
 		FileStoragePath: *filePath,
 		Restore:         *restore,
+		DatabaseDSN:     *databaseDSN,
 	}
 	if value, ok := os.LookupEnv("ADDRESS"); ok {
 		cfg.Address = value
 	}
 	if value, ok := os.LookupEnv("FILE_STORAGE_PATH"); ok {
 		cfg.FileStoragePath = value
+	}
+	if value, ok := os.LookupEnv("DATABASE_DSN"); ok {
+		cfg.DatabaseDSN = value
 	}
 	if raw, ok := os.LookupEnv("RESTORE"); ok {
 		value, err := strconv.ParseBool(raw)

@@ -13,7 +13,7 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 
-	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE"} {
+	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN"} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
 	}
@@ -313,6 +313,36 @@ func TestParseServerFileStoragePath(t *testing.T) {
 	cfg, err = config.ParseServer(args)
 	require.NoError(t, err)
 	require.Equal(t, "from-env.json", cfg.FileStoragePath)
+}
+
+func TestParseServerDatabaseDSN(t *testing.T) {
+	clearConfigEnv(t)
+
+	const flagDSN = "host=localhost dbname=from_flag"
+	const envDSN = "host=localhost dbname=from_env"
+
+	cfg, err := config.ParseServer(nil)
+	require.NoError(t, err)
+	require.Empty(t, cfg.DatabaseDSN)
+
+	args := []string{"-d", flagDSN}
+	cfg, err = config.ParseServer(args)
+	require.NoError(t, err)
+	require.Equal(t, flagDSN, cfg.DatabaseDSN)
+
+	t.Setenv("DATABASE_DSN", envDSN)
+	cfg, err = config.ParseServer(nil)
+	require.NoError(t, err)
+	require.Equal(t, envDSN, cfg.DatabaseDSN)
+
+	cfg, err = config.ParseServer(args)
+	require.NoError(t, err)
+	require.Equal(t, envDSN, cfg.DatabaseDSN)
+
+	t.Setenv("DATABASE_DSN", "")
+	cfg, err = config.ParseServer(args)
+	require.NoError(t, err)
+	require.Empty(t, cfg.DatabaseDSN)
 }
 
 func TestParseServerRestore(t *testing.T) {
