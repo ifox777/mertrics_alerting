@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"syscall"
+	"time"
 
 	models "github.com/ifox777/metrics-alerting/internal/model"
 )
@@ -61,7 +65,18 @@ func sendJSON(address, path string, payload any) error {
 		return fmt.Errorf("build URL: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, endpoint, &body)
+	retryDelays := [...]time.Duration{time.Second, 3 * time.Second, 5 * time.Second}
+	for attempt := 0; ; attempt++ {
+		err := postJSON(endpoint, body.Bytes())
+		if !isRetryableConnectionError(err) || attempt == len(retryDelays) {
+			return err
+		}
+		time.Sleep(retryDelays[attempt])
+	}
+}
+
+func postJSON(endpoint string, body []byte) error {
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -78,4 +93,17 @@ func sendJSON(address, path string, payload any) error {
 		return fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func isRetryableConnectionError(err error) bool {
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Op != "dial" {
+		return false
+	}
+
+	return opErr.Timeout() ||
+		errors.Is(opErr, syscall.ECONNREFUSED) ||
+		errors.Is(opErr, syscall.ECONNRESET) ||
+		errors.Is(opErr, syscall.ENETUNREACH) ||
+		errors.Is(opErr, syscall.EHOSTUNREACH)
 }

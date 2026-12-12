@@ -18,6 +18,12 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	if err := retryPostgres(ctx, isRetryablePostgresConnection, func() error {
+		return pool.Ping(ctx)
+	}); err != nil {
+		return err
+	}
+
 	db := stdlib.OpenDBFromPool(pool)
 	defer db.Close()
 

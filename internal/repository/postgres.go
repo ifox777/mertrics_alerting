@@ -31,7 +31,9 @@ func (s *PostgresStorage) GetGauge(ctx context.Context, id string) (float64, err
 	var value float64
 	query := `SELECT value FROM gauges WHERE id = $1`
 
-	err := s.pool.QueryRow(ctx, query, id).Scan(&value)
+	err := retryPostgres(ctx, isRetryablePostgresConnection, func() error {
+		return s.pool.QueryRow(ctx, query, id).Scan(&value)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrMetricNotFound
 	}
@@ -45,7 +47,9 @@ func (s *PostgresStorage) GetGauge(ctx context.Context, id string) (float64, err
 func (s *PostgresStorage) GetCounter(ctx context.Context, id string) (int64, error) {
 	var value int64
 	query := `SELECT value FROM counters WHERE id = $1`
-	err := s.pool.QueryRow(ctx, query, id).Scan(&value)
+	err := retryPostgres(ctx, isRetryablePostgresConnection, func() error {
+		return s.pool.QueryRow(ctx, query, id).Scan(&value)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrMetricNotFound
 	}
@@ -56,6 +60,18 @@ func (s *PostgresStorage) GetCounter(ctx context.Context, id string) (int64, err
 }
 
 func (s *PostgresStorage) GetAll(ctx context.Context) (map[string]float64, map[string]int64, error) {
+	var gauges map[string]float64
+	var counters map[string]int64
+
+	err := retryPostgres(ctx, isRetryablePostgresConnection, func() error {
+		var err error
+		gauges, counters, err = s.getAll(ctx)
+		return err
+	})
+	return gauges, counters, err
+}
+
+func (s *PostgresStorage) getAll(ctx context.Context) (map[string]float64, map[string]int64, error) {
 	gauges := make(map[string]float64)
 	counters := make(map[string]int64)
 
@@ -95,17 +111,21 @@ func (s *PostgresStorage) GetAll(ctx context.Context) (map[string]float64, map[s
 }
 
 func (s *PostgresStorage) SetGauge(ctx context.Context, id string, value float64) error {
-	_, err := s.pool.Exec(ctx, setGaugeSQL, id, value)
-	return err
+	return retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, setGaugeSQL, id, value)
+		return err
+	})
 }
 
 func (s *PostgresStorage) AddCounter(ctx context.Context, id string, delta int64) error {
-	_, err := s.pool.Exec(ctx, addCounterSQL, id, delta)
-	return err
+	return retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, addCounterSQL, id, delta)
+		return err
+	})
 }
 
 func (s *PostgresStorage) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, metric := range batch {
 			var err error
 			switch metric.MType {
