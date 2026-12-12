@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"context"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/ifox777/metrics-alerting/internal/repository"
 	"github.com/ifox777/metrics-alerting/internal/service"
 	"github.com/stretchr/testify/assert"
 )
@@ -17,28 +19,30 @@ type storageSpy struct {
 	gaugeCalls, counterCalls int
 }
 
-func (s *storageSpy) SetGauge(id string, value float64) {
+func (s *storageSpy) SetGauge(_ context.Context, id string, value float64) error {
 	s.gaugeName = id
 	s.gaugeValue = value
 	s.gaugeCalls++
+	return nil
 }
 
-func (s *storageSpy) AddCounter(id string, delta int64) {
+func (s *storageSpy) AddCounter(_ context.Context, id string, delta int64) error {
 	s.counterName = id
 	s.counterDelta = delta
 	s.counterCalls++
+	return nil
 }
 
-func (s *storageSpy) GetGauge(id string) (float64, bool) {
-	return 0, false
+func (s *storageSpy) GetGauge(_ context.Context, id string) (float64, error) {
+	return 0, repository.ErrMetricNotFound
 }
 
-func (s *storageSpy) GetCounter(id string) (int64, bool) {
-	return 0, false
+func (s *storageSpy) GetCounter(_ context.Context, id string) (int64, error) {
+	return 0, repository.ErrMetricNotFound
 }
 
-func (s *storageSpy) GetAll() (map[string]float64, map[string]int64) {
-	return map[string]float64{}, map[string]int64{}
+func (s *storageSpy) GetAll(_ context.Context) (map[string]float64, map[string]int64, error) {
+	return map[string]float64{}, map[string]int64{}, nil
 }
 
 func TestUpdateHandler(t *testing.T) {

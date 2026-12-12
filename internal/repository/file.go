@@ -14,7 +14,7 @@ func (m *MemStorage) SaveToFile(path string) error {
 	m.saveMu.Lock()
 	defer m.saveMu.Unlock()
 
-	gauges, counters := m.GetAll()
+	gauges, counters := m.snapshot()
 	metrics := make([]models.Metrics, 0, len(gauges)+len(counters))
 
 	for id, value := range gauges {

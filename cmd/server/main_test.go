@@ -81,6 +81,20 @@ func TestServerSignals(t *testing.T) {
 	}
 }
 
+func TestServerPingWithoutDatabase(t *testing.T) {
+	address := unusedServerAddress(t)
+	t.Setenv("ADDRESS", address)
+	t.Setenv("DATABASE_DSN", "")
+	process := startServerProcess(t, address)
+	waitForServer(t, process, address)
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	response, err := client.Get("http://" + address + "/ping")
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusInternalServerError, response.StatusCode)
+}
+
 type serverProcess struct {
 	cmd     *exec.Cmd
 	output  bytes.Buffer
@@ -88,7 +102,7 @@ type serverProcess struct {
 	waitErr error
 }
 
-func startServerProcess(t *testing.T, address string) *serverProcess {
+func startServerProcess(t *testing.T, address string, envOverrides ...string) *serverProcess {
 	t.Helper()
 
 	process := &serverProcess{done: make(chan struct{})}
@@ -96,8 +110,11 @@ func startServerProcess(t *testing.T, address string) *serverProcess {
 	process.cmd.Env = append(os.Environ(),
 		serverHelperEnv+"=1",
 		serverAddressEnv+"="+address,
+		"ADDRESS="+address,
+		"DATABASE_DSN=",
 		"FILE_STORAGE_PATH="+filepath.Join(t.TempDir(), "metrics.json"),
 	)
+	process.cmd.Env = append(process.cmd.Env, envOverrides...)
 
 	process.cmd.Stdout = &process.output
 	process.cmd.Stderr = &process.output

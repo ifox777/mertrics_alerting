@@ -50,10 +50,10 @@ func TestListHandler(t *testing.T) {
 			storage := repository.NewMemStorage()
 
 			for name, value := range tt.gauges {
-				storage.SetGauge(name, value)
+				require.NoError(t, storage.SetGauge(t.Context(), name, value))
 			}
 			for name, value := range tt.counters {
-				storage.AddCounter(name, value)
+				require.NoError(t, storage.AddCounter(t.Context(), name, value))
 			}
 
 			h := NewHandler(service.NewMetrics(storage), nil)

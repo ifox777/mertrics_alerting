@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"maps"
 	"sync"
 )
@@ -19,38 +20,48 @@ func NewMemStorage() *MemStorage {
 	}
 }
 
-func (m *MemStorage) SetGauge(id string, value float64) {
+func (m *MemStorage) SetGauge(_ context.Context, id string, value float64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gauges[id] = value
+	return nil
 }
 
-func (m *MemStorage) AddCounter(id string, delta int64) {
+func (m *MemStorage) AddCounter(_ context.Context, id string, delta int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.counters[id] += delta
+	return nil
 }
 
-func (m *MemStorage) GetGauge(id string) (float64, bool) {
+func (m *MemStorage) GetGauge(_ context.Context, id string) (float64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	value, ok := m.gauges[id]
-	return value, ok
+	if !ok {
+		return 0, ErrMetricNotFound
+	}
+	return value, nil
 }
 
-func (m *MemStorage) GetCounter(id string) (int64, bool) {
+func (m *MemStorage) GetCounter(_ context.Context, id string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	value, ok := m.counters[id]
-	return value, ok
+	if !ok {
+		return 0, ErrMetricNotFound
+	}
+	return value, nil
 }
 
-func (m *MemStorage) GetAll() (map[string]float64, map[string]int64) {
+func (m *MemStorage) GetAll(_ context.Context) (map[string]float64, map[string]int64, error) {
+	gauges, counters := m.snapshot()
+	return gauges, counters, nil
+}
+
+func (m *MemStorage) snapshot() (map[string]float64, map[string]int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	gauses := maps.Clone(m.gauges)
-	counters := maps.Clone(m.counters)
-
-	return gauses, counters
+	return maps.Clone(m.gauges), maps.Clone(m.counters)
 }

@@ -1,11 +1,15 @@
 package handler
 
-import "github.com/jackc/pgx/v5/pgxpool"
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
 
 type MetricsService interface {
-	Update(kind, name, rawValue string) error
-	Value(kind, name string) (string, error)
-	GetAll() (map[string]float64, map[string]int64)
+	Update(ctx context.Context, kind, name, rawValue string) error
+	Value(ctx context.Context, kind, name string) (string, error)
+	GetAll(ctx context.Context) (map[string]float64, map[string]int64, error)
 }
 
 type Handler struct {

@@ -27,7 +27,7 @@ func ParseServer(args []string) (ServerConfig, error) {
 	fs := flag.NewFlagSet("flag", flag.ContinueOnError)
 	address := fs.String("a", "localhost:8080", "server address")
 	interval := fs.String("i", "300", "store interval in seconds")
-	filePath := fs.String("f", "metrics.json", "metrics storage file")
+	filePath := fs.String("f", "", "metrics storage file")
 	databaseDSN := fs.String("d", "", "database destination")
 	restore := fs.Bool("r", true, "restore metrics from file on startup")
 

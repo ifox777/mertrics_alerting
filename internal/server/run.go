@@ -24,9 +24,9 @@ type syncMetrics struct {
 	path  string
 }
 
-func (s *syncMetrics) Update(kind, name, raw string) error {
+func (s *syncMetrics) Update(ctx context.Context, kind, name, raw string) error {
 	return s.store.UpdateAndSave(s.path, func(next *repository.MemStorage) error {
-		return service.NewMetrics(next).Update(kind, name, raw)
+		return service.NewMetrics(next).Update(ctx, kind, name, raw)
 	})
 }
 
@@ -50,26 +50,42 @@ func Run(cfg config.ServerConfig) error {
 	if cfg.DatabaseDSN != "" {
 		db, err = pgxpool.New(ctx, cfg.DatabaseDSN)
 		if err != nil {
-			return fmt.Errorf("create database connrction: %w", err)
+			return fmt.Errorf("create database connection: %w", err)
 		}
 		defer db.Close()
+		err = repository.Migrate(ctx, db)
+		if err != nil {
+			return fmt.Errorf("migration attempt: %w", err)
+		}
 	}
 
-	storage := repository.NewMemStorage()
-	if cfg.Restore {
+	useFile := db == nil && cfg.FileStoragePath != ""
+
+	var storage *repository.MemStorage
+	var metricsStorage service.Storage
+
+	if db != nil {
+		metricsStorage = repository.NewPostgresStorage(db)
+	} else {
+		storage = repository.NewMemStorage()
+		metricsStorage = storage
+	}
+
+	if useFile && cfg.Restore {
 		if err := storage.LoadFromFile(cfg.FileStoragePath); err != nil {
 			return fmt.Errorf("restore metrics from %q: %w", cfg.FileStoragePath, err)
 		}
 	}
-	metrics := service.NewMetrics(storage)
+	metrics := service.NewMetrics(metricsStorage)
 	var api handler.MetricsService = metrics
-	if cfg.StoreInterval == 0 {
+	if useFile && cfg.StoreInterval == 0 {
 		api = &syncMetrics{
 			Metrics: metrics,
 			store:   storage,
 			path:    cfg.FileStoragePath,
 		}
 	}
+
 	handler := handler.NewHandler(api, db)
 
 	server.Addr = cfg.Address
@@ -85,7 +101,7 @@ func Run(cfg config.ServerConfig) error {
 	}()
 
 	var ticks <-chan time.Time
-	if cfg.StoreInterval > 0 {
+	if useFile && cfg.StoreInterval > 0 {
 		ticker := time.NewTicker(cfg.StoreInterval)
 		defer ticker.Stop()
 		ticks = ticker.C
@@ -108,7 +124,7 @@ func Run(cfg config.ServerConfig) error {
 			if err := server.Shutdown(shutdownCtx); err != nil {
 				return err
 			}
-			if cfg.StoreInterval > 0 {
+			if useFile && cfg.StoreInterval > 0 {
 				return storage.SaveToFile(cfg.FileStoragePath)
 			}
 			return nil

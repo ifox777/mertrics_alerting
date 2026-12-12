@@ -23,7 +23,7 @@ func wantServerConfig(address string) config.ServerConfig {
 	return config.ServerConfig{
 		Address:         address,
 		StoreInterval:   300 * time.Second,
-		FileStoragePath: "metrics.json",
+		FileStoragePath: "",
 		Restore:         true,
 	}
 }
@@ -302,7 +302,7 @@ func TestParseServerFileStoragePath(t *testing.T) {
 
 	cfg, err := config.ParseServer(nil)
 	require.NoError(t, err)
-	require.Equal(t, "metrics.json", cfg.FileStoragePath)
+	require.Empty(t, cfg.FileStoragePath)
 
 	args := []string{"-f", "from-flag.json"}
 	cfg, err = config.ParseServer(args)
@@ -313,6 +313,11 @@ func TestParseServerFileStoragePath(t *testing.T) {
 	cfg, err = config.ParseServer(args)
 	require.NoError(t, err)
 	require.Equal(t, "from-env.json", cfg.FileStoragePath)
+
+	t.Setenv("FILE_STORAGE_PATH", "")
+	cfg, err = config.ParseServer(args)
+	require.NoError(t, err)
+	require.Empty(t, cfg.FileStoragePath)
 }
 
 func TestParseServerDatabaseDSN(t *testing.T) {

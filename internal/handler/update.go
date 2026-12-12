@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	models "github.com/ifox777/metrics-alerting/internal/model"
-	"github.com/ifox777/metrics-alerting/internal/repository"
+	"github.com/ifox777/metrics-alerting/internal/service"
 )
 
 func (h *Handler) UpdateHandler(resp http.ResponseWriter, req *http.Request) {
@@ -31,13 +31,13 @@ func (h *Handler) UpdateHandler(resp http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if err := h.metrics.Update(parts[2], parts[3], parts[4]); err != nil {
-		if errors.Is(err, repository.ErrSaveSnapshot) {
-			log.Printf("save metric: %v", err)
-			http.Error(resp, "could not save metric", http.StatusInternalServerError)
+	if err := h.metrics.Update(req.Context(), parts[2], parts[3], parts[4]); err != nil {
+		if errors.Is(err, service.ErrInvalidMetric) {
+			http.Error(resp, err.Error(), http.StatusBadRequest)
 			return
 		}
-		http.Error(resp, err.Error(), http.StatusBadRequest)
+		log.Printf("save metric: %v", err)
+		http.Error(resp, "could not save metric", http.StatusInternalServerError)
 		return
 	}
 
@@ -76,14 +76,14 @@ func (h *Handler) UpdateJSONHandler(resp http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	if err := h.metrics.Update(metric.MType, metric.ID, rawValue); err != nil {
+	if err := h.metrics.Update(req.Context(), metric.MType, metric.ID, rawValue); err != nil {
 		log.Printf("update metric %q: %v", metric.ID, err)
 		writeJSONError(resp, http.StatusInternalServerError, "could not update metric")
 		return
 	}
 
 	if metric.MType == models.Counter {
-		raw, err := h.metrics.Value(metric.MType, metric.ID)
+		raw, err := h.metrics.Value(req.Context(), metric.MType, metric.ID)
 		if err != nil {
 			writeJSONError(resp, http.StatusInternalServerError, "could not read counter")
 			return

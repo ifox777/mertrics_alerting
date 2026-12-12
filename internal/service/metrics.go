@@ -1,10 +1,14 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 )
+
+var ErrInvalidMetric = errors.New("invalid metric")
 
 type Metrics struct {
 	storage Storage
@@ -16,49 +20,47 @@ func NewMetrics(storage Storage) *Metrics {
 	}
 }
 
-func (m *Metrics) Update(kind, name, rawValue string) error {
+func (m *Metrics) Update(ctx context.Context, kind, name, rawValue string) error {
 	switch kind {
 	case "gauge":
 		gauge, err := strconv.ParseFloat(rawValue, 64)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrInvalidMetric, err)
 		}
 		if math.IsNaN(gauge) || math.IsInf(gauge, 0) {
-			return fmt.Errorf("gauge %q must be finite", name)
+			return fmt.Errorf("%w: gauge %q must be finite", ErrInvalidMetric, name)
 		}
-		m.storage.SetGauge(name, gauge)
+		return m.storage.SetGauge(ctx, name, gauge)
 	case "counter":
 		counter, err := strconv.ParseInt(rawValue, 10, 64)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrInvalidMetric, err)
 		}
-		m.storage.AddCounter(name, counter)
+		return m.storage.AddCounter(ctx, name, counter)
 	default:
-
-		return fmt.Errorf("unknown metric type %q", kind)
+		return fmt.Errorf("%w: unknown metric type %q", ErrInvalidMetric, kind)
 	}
-	return nil
 }
 
-func (m *Metrics) Value(kind, name string) (string, error) {
+func (m *Metrics) Value(ctx context.Context, kind, name string) (string, error) {
 	switch kind {
 	case "gauge":
-		value, ok := m.storage.GetGauge(name)
-		if !ok {
-			return "", fmt.Errorf("gauge metric %q not found", name)
+		value, err := m.storage.GetGauge(ctx, name)
+		if err != nil {
+			return "", err
 		}
 		return fmt.Sprint(value), nil
 	case "counter":
-		value, ok := m.storage.GetCounter(name)
-		if !ok {
-			return "", fmt.Errorf("counter metric %q not found", name)
+		value, err := m.storage.GetCounter(ctx, name)
+		if err != nil {
+			return "", err
 		}
 		return fmt.Sprint(value), nil
 	default:
-		return "", fmt.Errorf("unknown metric type %q", kind)
+		return "", fmt.Errorf("%w: unknown metric type %q", ErrInvalidMetric, kind)
 	}
 }
 
-func (m *Metrics) GetAll() (map[string]float64, map[string]int64) {
-	return m.storage.GetAll()
+func (m *Metrics) GetAll(ctx context.Context) (map[string]float64, map[string]int64, error) {
+	return m.storage.GetAll(ctx)
 }

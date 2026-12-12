@@ -1,9 +1,11 @@
 package service
 
+import "context"
+
 type Storage interface {
-	SetGauge(id string, value float64)
-	AddCounter(id string, delta int64)
-	GetGauge(id string) (float64, bool)
-	GetCounter(id string) (int64, bool)
-	GetAll() (map[string]float64, map[string]int64)
+	SetGauge(ctx context.Context, id string, value float64) error
+	AddCounter(ctx context.Context, id string, delta int64) error
+	GetGauge(ctx context.Context, id string) (float64, error)
+	GetCounter(ctx context.Context, id string) (int64, error)
+	GetAll(ctx context.Context) (map[string]float64, map[string]int64, error)
 }
