@@ -26,6 +26,7 @@ func newRouter(h *handler.Handler, logger *zap.Logger) http.Handler {
 	r.Get("/value/{type}/{name}", h.ValueHandler)
 	r.Get("/", h.ListHandler)
 	r.Get("/ping", h.PingHandler)
+	r.Post("/updates/", h.UpdatesHandler)
 
 	return r
 }

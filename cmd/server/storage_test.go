@@ -88,6 +88,41 @@ func TestServerPostgresTakesPriorityAndRestoresMetrics(t *testing.T) {
 	require.Equal(t, originalFile, string(file))
 }
 
+func TestServerSyncFileBatchUpdate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics.json")
+	env := []string{"FILE_STORAGE_PATH=" + path, "STORE_INTERVAL=0", "RESTORE=true"}
+
+	process, baseURL := runStorageServer(t, env...)
+	postMetricsBatch(t, baseURL, validMetricsBatch, http.StatusOK)
+	require.FileExists(t, path)
+	stopStorageServer(t, process)
+
+	process, baseURL = runStorageServer(t, env...)
+	counter := requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "15", counter)
+	stopStorageServer(t, process)
+}
+
+func TestServerPostgresBatchUpdate(t *testing.T) {
+	process, baseURL := runStorageServer(t, "DATABASE_DSN="+storageTestDSN(t), "FILE_STORAGE_PATH=")
+	postMetricsBatch(t, baseURL, validMetricsBatch, http.StatusOK)
+
+	gauge := requestStorage(t, http.MethodGet, baseURL+"/value/gauge/Alloc", http.StatusOK)
+	require.Equal(t, "0", gauge)
+	counter := requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "15", counter)
+
+	requestStorage(t, http.MethodPost, baseURL+"/update/counter/limit/9223372036854775807", http.StatusOK)
+	postMetricsBatch(t, baseURL, `[
+		{"id":"Rollback","type":"gauge","value":10},
+		{"id":"limit","type":"counter","delta":1}
+	]`, http.StatusInternalServerError)
+	requestStorage(t, http.MethodGet, baseURL+"/value/gauge/Rollback", http.StatusNotFound)
+	counter = requestStorage(t, http.MethodGet, baseURL+"/value/counter/limit", http.StatusOK)
+	require.Equal(t, "9223372036854775807", counter)
+	stopStorageServer(t, process)
+}
+
 func runStorageServer(t *testing.T, env ...string) (*serverProcess, string) {
 	t.Helper()
 	address := unusedServerAddress(t)

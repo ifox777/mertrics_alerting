@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+
+	models "github.com/ifox777/metrics-alerting/internal/model"
 )
 
 var ErrInvalidMetric = errors.New("invalid metric")
@@ -63,4 +65,29 @@ func (m *Metrics) Value(ctx context.Context, kind, name string) (string, error) 
 
 func (m *Metrics) GetAll(ctx context.Context) (map[string]float64, map[string]int64, error) {
 	return m.storage.GetAll(ctx)
+}
+
+func (m *Metrics) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	for i, metric := range batch {
+		if metric.ID == "" {
+			return fmt.Errorf("%w: metric at index %d has no id", ErrInvalidMetric, i)
+		}
+
+		switch metric.MType {
+		case models.Gauge:
+			if metric.Value == nil || math.IsNaN(*metric.Value) || math.IsInf(*metric.Value, 0) {
+				return fmt.Errorf("%w: gauge %q requires a finite value", ErrInvalidMetric, metric.ID)
+			}
+		case models.Counter:
+			if metric.Delta == nil {
+				return fmt.Errorf("%w: counter %q requires delta", ErrInvalidMetric, metric.ID)
+			}
+		default:
+			return fmt.Errorf("%w: unknown metric type %q", ErrInvalidMetric, metric.MType)
+		}
+	}
+	return m.storage.UpdateBatch(ctx, batch)
 }

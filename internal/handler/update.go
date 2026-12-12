@@ -100,6 +100,38 @@ func (h *Handler) UpdateJSONHandler(resp http.ResponseWriter, req *http.Request)
 	}
 }
 
+func (h *Handler) UpdatesHandler(resp http.ResponseWriter, req *http.Request) {
+	resp.Header().Set("Content-Type", "application/json")
+
+	mediaType, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeJSONError(resp, http.StatusUnsupportedMediaType, "expected application/json")
+		return
+	}
+
+	var batch []models.Metrics
+	decoder := json.NewDecoder(req.Body)
+	if err := decoder.Decode(&batch); err != nil || batch == nil {
+		writeJSONError(resp, http.StatusBadRequest, "expected an array of metrics")
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeJSONError(resp, http.StatusBadRequest, "expected exactly one JSON array")
+		return
+	}
+	if err := h.metrics.UpdateBatch(req.Context(), batch); err != nil {
+		if errors.Is(err, service.ErrInvalidMetric) {
+			writeJSONError(resp, http.StatusBadRequest, err.Error())
+			return
+		}
+		log.Printf("update metrics batch: %v", err)
+		writeJSONError(resp, http.StatusInternalServerError, "could not update metrics")
+		return
+	}
+
+	resp.WriteHeader(http.StatusOK)
+}
+
 func writeJSONError(resp http.ResponseWriter, status int, message string) {
 	resp.WriteHeader(status)
 	if err := json.NewEncoder(resp).Encode(map[string]string{"error": message}); err != nil {

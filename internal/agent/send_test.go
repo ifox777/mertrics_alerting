@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +31,7 @@ func TestSendGauge(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					checkMetricRequest(t, r, `{"id":"Alloc","type":"gauge","value":21.5}`)
+					checkMetricRequest(t, r, "/update", `{"id":"Alloc","type":"gauge","value":21.5}`)
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tt.status)
 				}))
@@ -63,7 +65,7 @@ func TestSendCounter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(
 				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					checkMetricRequest(t, r, `{"id":"Alloc","type":"counter","delta":2}`)
+					checkMetricRequest(t, r, "/update", `{"id":"Alloc","type":"counter","delta":2}`)
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tt.status)
 				}))
@@ -79,6 +81,55 @@ func TestSendCounter(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSendBatch(t *testing.T) {
+	var gauge float64
+	delta := int64(5)
+	batch := []models.Metrics{
+		{ID: "Alloc", MType: models.Gauge, Value: &gauge},
+		{ID: "PollCount", MType: models.Counter, Delta: &delta},
+	}
+	const wantJSON = `[{"id":"Alloc","type":"gauge","value":0},{"id":"PollCount","type":"counter","delta":5}]`
+	tests := []struct {
+		name   string
+		status int
+	}{
+		{name: "accepted", status: http.StatusOK},
+		{name: "server error", status: http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				checkMetricRequest(t, r, "/updates/", wantJSON)
+				w.WriteHeader(tt.status)
+			}))
+			defer server.Close()
+
+			address := strings.TrimPrefix(server.URL, "http://")
+			err := SendBatch(address, batch)
+			require.EqualValues(t, 1, requests.Load())
+			if tt.status == http.StatusOK {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "HTTP status 500")
+			}
+		})
+	}
+}
+
+func TestSendBatchSkipsEmptyBatch(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("empty batch triggered an HTTP request")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	require.NoError(t, SendBatch(address, nil))
+	require.NoError(t, SendBatch(address, []models.Metrics{}))
 }
 
 func TestSendGaugeNetworkError(t *testing.T) {
@@ -149,7 +200,7 @@ func TestSendClosesResponseBody(t *testing.T) {
 					body := &trackedResponseBody{Reader: strings.NewReader("response")}
 					previousClient := http.DefaultClient
 					t.Cleanup(func() { http.DefaultClient = previousClient })
-					// The senders use http.Post, so replace its client for this serial test.
+					// Replace the default HTTP client for this serial test.
 					http.DefaultClient = &http.Client{
 						Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 							return &http.Response{
@@ -176,11 +227,11 @@ func TestSendClosesResponseBody(t *testing.T) {
 	}
 }
 
-func checkMetricRequest(t *testing.T, r *http.Request, wantJSON string) {
+func checkMetricRequest(t *testing.T, r *http.Request, wantPath, wantJSON string) {
 	t.Helper()
 
 	assert.Equal(t, http.MethodPost, r.Method)
-	assert.Equal(t, "/update", r.URL.Path)
+	assert.Equal(t, wantPath, r.URL.Path)
 	assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 	assert.Equal(t, "gzip", r.Header.Get("Content-Encoding"))
 

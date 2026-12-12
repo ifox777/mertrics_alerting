@@ -215,3 +215,55 @@ func TestUpdateJSONZeroGauge(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "0", string(value))
 }
+
+const validMetricsBatch = `[
+		{"id":"Alloc","type":"gauge","value":0},
+		{"id":"PollCount","type":"counter","delta":10},
+		{"id":"PollCount","type":"counter","delta":5}
+	]`
+
+func TestServerBatchUpdate(t *testing.T) {
+	process, baseURL := runStorageServer(t, "FILE_STORAGE_PATH=", "STORE_INTERVAL=0", "RESTORE=false")
+	postMetricsBatch(t, baseURL, validMetricsBatch, http.StatusOK)
+
+	gauge := requestStorage(t, http.MethodGet, baseURL+"/value/gauge/Alloc", http.StatusOK)
+	require.Equal(t, "0", gauge)
+	counter := requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "15", counter)
+
+	postMetricsBatch(t, baseURL, `[
+		{"id":"PollCount","type":"counter","delta":7},
+		{"id":"Invalid","type":"gauge"}
+	]`, http.StatusBadRequest)
+	counter = requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "15", counter)
+
+	t.Run("concurrent batches", func(t *testing.T) {
+		for range 8 {
+			t.Run("increment", func(t *testing.T) {
+				t.Parallel()
+				postMetricsBatch(t, baseURL, `[{"id":"Concurrent","type":"counter","delta":1}]`, http.StatusOK)
+			})
+		}
+	})
+	counter = requestStorage(t, http.MethodGet, baseURL+"/value/counter/Concurrent", http.StatusOK)
+	require.Equal(t, "8", counter)
+
+	stopStorageServer(t, process)
+}
+
+func postMetricsBatch(t *testing.T, baseURL, batch string, wantStatus int) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, baseURL+"/updates/", strings.NewReader(batch))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, wantStatus, resp.StatusCode, "POST /updates/: %s", body)
+}

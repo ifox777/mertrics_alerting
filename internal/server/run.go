@@ -12,6 +12,7 @@ import (
 
 	"github.com/ifox777/metrics-alerting/internal/config"
 	"github.com/ifox777/metrics-alerting/internal/handler"
+	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/ifox777/metrics-alerting/internal/repository"
 	"github.com/ifox777/metrics-alerting/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -130,4 +131,14 @@ func Run(cfg config.ServerConfig) error {
 			return nil
 		}
 	}
+}
+
+func (s *syncMetrics) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	return s.store.UpdateAndSave(s.path, func(storage *repository.MemStorage) error {
+		return service.NewMetrics(storage).UpdateBatch(ctx, batch)
+	})
 }

@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/ifox777/metrics-alerting/internal/repository"
 	"github.com/ifox777/metrics-alerting/internal/service"
 	"github.com/stretchr/testify/assert"
@@ -43,6 +45,10 @@ func (s *storageSpy) GetCounter(_ context.Context, id string) (int64, error) {
 
 func (s *storageSpy) GetAll(_ context.Context) (map[string]float64, map[string]int64, error) {
 	return map[string]float64{}, map[string]int64{}, nil
+}
+
+func (*storageSpy) UpdateBatch(context.Context, []models.Metrics) error {
+	return errors.ErrUnsupported
 }
 
 func TestUpdateHandler(t *testing.T) {

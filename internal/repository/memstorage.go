@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"sync"
+
+	models "github.com/ifox777/metrics-alerting/internal/model"
 )
 
 type MemStorage struct {
@@ -64,4 +66,20 @@ func (m *MemStorage) snapshot() (map[string]float64, map[string]int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return maps.Clone(m.gauges), maps.Clone(m.counters)
+}
+
+func (m *MemStorage) UpdateBatch(_ context.Context, batch []models.Metrics) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, metric := range batch {
+		switch metric.MType {
+		case models.Gauge:
+			m.gauges[metric.ID] = *metric.Value
+		case models.Counter:
+			m.counters[metric.ID] += *metric.Delta
+		}
+	}
+
+	return nil
 }

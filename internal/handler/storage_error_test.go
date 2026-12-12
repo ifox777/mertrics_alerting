@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,6 +18,10 @@ type failingMetricsService struct {
 }
 
 func (s failingMetricsService) Update(context.Context, string, string, string) error {
+	return s.err
+}
+
+func (s failingMetricsService) UpdateBatch(context.Context, []models.Metrics) error {
 	return s.err
 }
 
@@ -34,6 +39,7 @@ func TestMetricHandlersReturnInternalServerError(t *testing.T) {
 	router := chi.NewRouter()
 	router.Post("/update/*", h.UpdateHandler)
 	router.Post("/update/", h.UpdateJSONHandler)
+	router.Post("/updates/", h.UpdatesHandler)
 	router.Get("/value/{type}/{name}", h.ValueHandler)
 	router.Post("/value/", h.ValueJSONHandler)
 	router.Get("/", h.ListHandler)
@@ -45,6 +51,7 @@ func TestMetricHandlersReturnInternalServerError(t *testing.T) {
 	}{
 		{method: http.MethodPost, path: "/update/gauge/Alloc/10"},
 		{method: http.MethodPost, path: "/update/", body: `{"id":"Alloc","type":"gauge","value":10}`},
+		{method: http.MethodPost, path: "/updates/", body: `[{"id":"Alloc","type":"gauge","value":10}]`},
 		{method: http.MethodGet, path: "/value/gauge/Alloc"},
 		{method: http.MethodPost, path: "/value/", body: `{"id":"Alloc","type":"gauge"}`},
 		{method: http.MethodGet, path: "/"},

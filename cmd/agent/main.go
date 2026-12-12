@@ -10,6 +10,7 @@ import (
 
 	"github.com/ifox777/metrics-alerting/internal/agent"
 	"github.com/ifox777/metrics-alerting/internal/config"
+	models "github.com/ifox777/metrics-alerting/internal/model"
 )
 
 func main() {
@@ -70,21 +71,28 @@ func main() {
 			lastPoll = time.Now()
 		}
 		if time.Since(lastReport) >= cfg.ReportInterval {
-			for name, metric := range metrics {
-				err := agent.SendGauge(cfg.Address, name, metric)
-				if err != nil {
-					log.Println(err)
-				}
+			batch := make([]models.Metrics, 0, len(metrics)+1)
+			for name, value := range metrics {
+				batch = append(batch, models.Metrics{
+					ID:    name,
+					MType: models.Gauge,
+					Value: &value,
+				})
 			}
 
-			err := agent.SendCounter(cfg.Address, "PollCount", pollCount-lastSentPollCount)
-			if err != nil {
+			delta := pollCount - lastSentPollCount
+			batch = append(batch, models.Metrics{
+				ID:    "PollCount",
+				MType: models.Counter,
+				Delta: &delta,
+			})
+
+			if err := agent.SendBatch(cfg.Address, batch); err != nil {
 				log.Println(err)
 			} else {
 				lastSentPollCount = pollCount
 			}
 			lastReport = time.Now()
-
 		}
 
 		time.Sleep(time.Second)
