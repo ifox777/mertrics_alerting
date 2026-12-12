@@ -65,36 +65,26 @@ func (h *Handler) UpdateJSONHandler(resp http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	var rawValue string
+	var updateErr error
 	switch {
 	case metric.MType == models.Gauge && metric.Value != nil:
-		rawValue = strconv.FormatFloat(*metric.Value, 'f', -1, 64)
+		rawValue := strconv.FormatFloat(*metric.Value, 'f', -1, 64)
+		updateErr = h.metrics.Update(req.Context(), metric.MType, metric.ID, rawValue)
 	case metric.MType == models.Counter && metric.Delta != nil:
-		rawValue = strconv.FormatInt(*metric.Delta, 10)
+		var total int64
+		total, updateErr = h.metrics.AddCounter(req.Context(), metric.ID, *metric.Delta)
+		metric.Delta = &total
 	default:
 		writeJSONError(resp, http.StatusBadRequest, "expected gauge with value or counter with delta")
 		return
 	}
 
-	if err := h.metrics.Update(req.Context(), metric.MType, metric.ID, rawValue); err != nil {
-		log.Printf("update metric %q: %v", metric.ID, err)
+	if updateErr != nil {
+		log.Printf("update metric %q: %v", metric.ID, updateErr)
 		writeJSONError(resp, http.StatusInternalServerError, "could not update metric")
 		return
 	}
 
-	if metric.MType == models.Counter {
-		raw, err := h.metrics.Value(req.Context(), metric.MType, metric.ID)
-		if err != nil {
-			writeJSONError(resp, http.StatusInternalServerError, "could not read counter")
-			return
-		}
-		total, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			writeJSONError(resp, http.StatusInternalServerError, "invalid stored counter")
-			return
-		}
-		metric.Delta = &total
-	}
 	if err := json.NewEncoder(resp).Encode(metric); err != nil {
 		log.Printf("write metric response: %v", err)
 	}

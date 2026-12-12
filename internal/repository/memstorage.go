@@ -29,11 +29,16 @@ func (m *MemStorage) SetGauge(_ context.Context, id string, value float64) error
 	return nil
 }
 
-func (m *MemStorage) AddCounter(_ context.Context, id string, delta int64) error {
+func (m *MemStorage) AddCounter(ctx context.Context, id string, delta int64) error {
+	_, err := m.AddCounterAndGet(ctx, id, delta)
+	return err
+}
+
+func (m *MemStorage) AddCounterAndGet(_ context.Context, id string, delta int64) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.counters[id] += delta
-	return nil
+	return m.counters[id], nil
 }
 
 func (m *MemStorage) GetGauge(_ context.Context, id string) (float64, error) {

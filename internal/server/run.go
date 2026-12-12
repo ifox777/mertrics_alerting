@@ -31,6 +31,19 @@ func (s *syncMetrics) Update(ctx context.Context, kind, name, raw string) error 
 	})
 }
 
+func (s *syncMetrics) AddCounter(ctx context.Context, name string, delta int64) (int64, error) {
+	var total int64
+	err := s.store.UpdateAndSave(s.path, func(next *repository.MemStorage) error {
+		var err error
+		total, err = service.NewMetrics(next).AddCounter(ctx, name, delta)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 func Run(cfg config.ServerConfig) error {
 	var server http.Server
 	ctx, stop := signal.NotifyContext(

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -44,8 +45,7 @@ func TestPostgresStorageCounter(t *testing.T) {
 	require.ErrorIs(t, err, ErrMetricNotFound)
 
 	require.NoError(t, storage.AddCounter(ctx, "PollCount", 10))
-	require.NoError(t, storage.AddCounter(ctx, "PollCount", 5))
-	total, err := storage.GetCounter(ctx, "PollCount")
+	total, err := storage.AddCounterAndGet(ctx, "PollCount", 5)
 	require.NoError(t, err)
 	require.Equal(t, int64(15), total)
 
@@ -84,15 +84,62 @@ func TestPostgresStorageGetAll(t *testing.T) {
 	require.NoError(t, storage.SetGauge(ctx, "zero", 0))
 	require.NoError(t, storage.AddCounter(ctx, "shared", math.MaxInt64))
 
-	gauges, counters, err = storage.GetAll(ctx)
+	var selectCount int
+	pool := newTracedPostgresPool(t, storage.pool, postgresQueryTrace(func(_ *pgx.Conn, data pgx.TraceQueryStartData) {
+		if strings.HasPrefix(data.SQL, "SELECT id,") {
+			selectCount++
+		}
+	}))
+	gauges, counters, err = NewPostgresStorage(pool).GetAll(ctx)
 	require.NoError(t, err)
 	require.Equal(t, map[string]float64{"shared": 21.5, "zero": 0}, gauges)
 	require.Equal(t, map[string]int64{"shared": math.MaxInt64}, counters)
+	require.Equal(t, 1, selectCount)
+}
+
+func TestPostgresStorageBatchUsesStableLockOrder(t *testing.T) {
+	original := newTestPostgresStorage(t, 1)
+	var writeOrder []string
+	pool := newTracedPostgresPool(t, original.pool, postgresQueryTrace(func(_ *pgx.Conn, data pgx.TraceQueryStartData) {
+		switch data.SQL {
+		case addCounterSQL:
+			writeOrder = append(writeOrder, "counter:"+data.Args[0].(string))
+		case setGaugeSQL:
+			writeOrder = append(writeOrder, "gauge:"+data.Args[0].(string))
+		}
+	}))
+	storage := NewPostgresStorage(pool)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	first, last, other := 1.0, 3.0, 2.0
+	delta := int64(5)
+	batch := []models.Metrics{
+		{ID: "z", MType: models.Gauge, Value: &first},
+		{ID: "b", MType: models.Counter, Delta: &delta},
+		{ID: "a", MType: models.Gauge, Value: &other},
+		{ID: "a", MType: models.Counter, Delta: &delta},
+		{ID: "z", MType: models.Gauge, Value: &last},
+	}
+	require.NoError(t, storage.UpdateBatch(ctx, batch))
+	require.Equal(t, []string{"counter:a", "counter:b", "gauge:a", "gauge:z", "gauge:z"}, writeOrder)
+	require.Equal(t, "z", batch[0].ID)
+	value, err := storage.GetGauge(ctx, "z")
+	require.NoError(t, err)
+	require.Equal(t, last, value)
 }
 
 func newTestPostgresStorage(t *testing.T, maxConns int32) *PostgresStorage {
 	t.Helper()
+	pool := newTestPostgresPool(t, maxConns)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, Migrate(ctx, pool))
+	return NewPostgresStorage(pool)
+}
 
+func newTestPostgresPool(t *testing.T, maxConns int32) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_DSN")
 	if dsn == "" {
 		t.Skip("set TEST_DATABASE_DSN to run PostgreSQL integration tests")
@@ -127,6 +174,24 @@ func newTestPostgresStorage(t *testing.T, maxConns int32) *PostgresStorage {
 	pool, err := pgxpool.NewWithConfig(ctx, testConfig)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	require.NoError(t, Migrate(ctx, pool))
-	return NewPostgresStorage(pool)
+	return pool
+}
+
+type postgresQueryTrace func(*pgx.Conn, pgx.TraceQueryStartData)
+
+func (trace postgresQueryTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	trace(conn, data)
+	return ctx
+}
+
+func (postgresQueryTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func newTracedPostgresPool(t *testing.T, source *pgxpool.Pool, trace postgresQueryTrace) *pgxpool.Pool {
+	t.Helper()
+	config := source.Config()
+	config.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
 }

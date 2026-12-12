@@ -38,10 +38,15 @@ func (m *Metrics) Update(ctx context.Context, kind, name, rawValue string) error
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidMetric, err)
 		}
-		return m.storage.AddCounter(ctx, name, counter)
+		_, err = m.AddCounter(ctx, name, counter)
+		return err
 	default:
 		return fmt.Errorf("%w: unknown metric type %q", ErrInvalidMetric, kind)
 	}
+}
+
+func (m *Metrics) AddCounter(ctx context.Context, name string, delta int64) (int64, error) {
+	return m.storage.AddCounterAndGet(ctx, name, delta)
 }
 
 func (m *Metrics) Value(ctx context.Context, kind, name string) (string, error) {

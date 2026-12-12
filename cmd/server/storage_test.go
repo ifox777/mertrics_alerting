@@ -95,11 +95,45 @@ func TestServerSyncFileBatchUpdate(t *testing.T) {
 	process, baseURL := runStorageServer(t, env...)
 	postMetricsBatch(t, baseURL, validMetricsBatch, http.StatusOK)
 	require.FileExists(t, path)
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	defer client.CloseIdleConnections()
+	update := strings.NewReader(`{"id":"PollCount","type":"counter","delta":3}`)
+	resp, err := client.Post(baseURL+"/update/", "application/json", update)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"PollCount","type":"counter","delta":18}`, string(body))
+
 	stopStorageServer(t, process)
 
 	process, baseURL = runStorageServer(t, env...)
 	counter := requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
-	require.Equal(t, "15", counter)
+	require.Equal(t, "18", counter)
+	stopStorageServer(t, process)
+}
+
+func TestServerSyncFileRejectsUpdateWhenSnapshotFails(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	path := filepath.Join(dir, "metrics.json")
+	process, baseURL := runStorageServer(t, "FILE_STORAGE_PATH="+path, "STORE_INTERVAL=0", "RESTORE=false")
+	const batch = `[{"id":"PollCount","type":"counter","delta":5}]`
+
+	postMetricsBatch(t, baseURL, batch, http.StatusInternalServerError)
+	requestStorage(t, http.MethodPost, baseURL+"/update/counter/PollCount/5", http.StatusInternalServerError)
+	requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusNotFound)
+
+	require.NoError(t, os.Mkdir(dir, 0700))
+	postMetricsBatch(t, baseURL, batch, http.StatusOK)
+	counter := requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "5", counter)
+	stopStorageServer(t, process)
+
+	process, baseURL = runStorageServer(t, "FILE_STORAGE_PATH="+path, "STORE_INTERVAL=0", "RESTORE=true")
+	counter = requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "5", counter)
 	stopStorageServer(t, process)
 }
 

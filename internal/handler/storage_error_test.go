@@ -21,6 +21,10 @@ func (s failingMetricsService) Update(context.Context, string, string, string) e
 	return s.err
 }
 
+func (s failingMetricsService) AddCounter(context.Context, string, int64) (int64, error) {
+	return 0, s.err
+}
+
 func (s failingMetricsService) UpdateBatch(context.Context, []models.Metrics) error {
 	return s.err
 }
@@ -51,6 +55,7 @@ func TestMetricHandlersReturnInternalServerError(t *testing.T) {
 	}{
 		{method: http.MethodPost, path: "/update/gauge/Alloc/10"},
 		{method: http.MethodPost, path: "/update/", body: `{"id":"Alloc","type":"gauge","value":10}`},
+		{method: http.MethodPost, path: "/update/", body: `{"id":"PollCount","type":"counter","delta":5}`},
 		{method: http.MethodPost, path: "/updates/", body: `[{"id":"Alloc","type":"gauge","value":10}]`},
 		{method: http.MethodGet, path: "/value/gauge/Alloc"},
 		{method: http.MethodPost, path: "/value/", body: `{"id":"Alloc","type":"gauge"}`},

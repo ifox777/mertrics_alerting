@@ -28,11 +28,11 @@ func (s *storageSpy) SetGauge(_ context.Context, id string, value float64) error
 	return nil
 }
 
-func (s *storageSpy) AddCounter(_ context.Context, id string, delta int64) error {
+func (s *storageSpy) AddCounterAndGet(_ context.Context, id string, delta int64) (int64, error) {
 	s.counterName = id
 	s.counterDelta = delta
 	s.counterCalls++
-	return nil
+	return delta, nil
 }
 
 func (s *storageSpy) GetGauge(_ context.Context, id string) (float64, error) {

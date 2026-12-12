@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,10 +95,18 @@ func TestValueJSONHandler(t *testing.T) {
 	}
 }
 
+type storageWithoutCounterRead struct {
+	service.Storage
+}
+
+func (storageWithoutCounterRead) GetCounter(context.Context, string) (int64, error) {
+	return 0, errors.ErrUnsupported
+}
+
 func TestUpdateJSONHandlerCounter(t *testing.T) {
 	storage := repository.NewMemStorage()
 	require.NoError(t, storage.AddCounter(t.Context(), "PollCount", 10))
-	h := NewHandler(service.NewMetrics(storage), nil)
+	h := NewHandler(service.NewMetrics(storageWithoutCounterRead{Storage: storage}), nil)
 
 	body := strings.NewReader(`{"id":"PollCount","type":"counter","delta":5}`)
 	req := httptest.NewRequest(http.MethodPost, "/update", body)

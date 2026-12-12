@@ -1,8 +1,10 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 
 	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +18,10 @@ ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value`
 const addCounterSQL = `INSERT INTO counters (id, value)
 VALUES ($1, $2)
 ON CONFLICT (id) DO UPDATE SET value = counters.value + EXCLUDED.value`
+
+const getAllSQL = `SELECT id, value, NULL::bigint FROM gauges
+UNION ALL
+SELECT id, NULL::double precision, value FROM counters`
 
 type PostgresStorage struct {
 	pool *pgxpool.Pool
@@ -75,32 +81,20 @@ func (s *PostgresStorage) getAll(ctx context.Context) (map[string]float64, map[s
 	gauges := make(map[string]float64)
 	counters := make(map[string]int64)
 
-	queryGauges := `SELECT id, value FROM gauges`
-
-	gaugeRows, err := s.pool.Query(ctx, queryGauges)
+	rows, err := s.pool.Query(ctx, getAllSQL)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	var id string
-	var gauge float64
-	_, err = pgx.ForEachRow(gaugeRows, []any{&id, &gauge}, func() error {
-		gauges[id] = gauge
-		return nil
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-
-	queryCounters := `SELECT id, value FROM counters`
-	counterRows, err := s.pool.Query(ctx, queryCounters)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	var counter int64
-	_, err = pgx.ForEachRow(counterRows, []any{&id, &counter}, func() error {
-		counters[id] = counter
+	var gauge *float64
+	var counter *int64
+	_, err = pgx.ForEachRow(rows, []any{&id, &gauge, &counter}, func() error {
+		if gauge != nil {
+			gauges[id] = *gauge
+		} else {
+			counters[id] = *counter
+		}
 		return nil
 	})
 	if err != nil {
@@ -118,15 +112,32 @@ func (s *PostgresStorage) SetGauge(ctx context.Context, id string, value float64
 }
 
 func (s *PostgresStorage) AddCounter(ctx context.Context, id string, delta int64) error {
-	return retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, addCounterSQL, id, delta)
-		return err
+	_, err := s.AddCounterAndGet(ctx, id, delta)
+	return err
+}
+
+func (s *PostgresStorage) AddCounterAndGet(ctx context.Context, id string, delta int64) (int64, error) {
+	var total int64
+	err := retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, addCounterSQL+" RETURNING value", id, delta).Scan(&total)
 	})
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
 }
 
 func (s *PostgresStorage) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
+	ordered := slices.Clone(batch)
+	slices.SortStableFunc(ordered, func(a, b models.Metrics) int {
+		if byType := cmp.Compare(a.MType, b.MType); byType != 0 {
+			return byType
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+
 	return retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
-		for _, metric := range batch {
+		for _, metric := range ordered {
 			var err error
 			switch metric.MType {
 			case models.Gauge:
