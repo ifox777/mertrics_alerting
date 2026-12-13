@@ -21,6 +21,7 @@ type AgentConfig struct {
 	Address        string
 	ReportInterval time.Duration
 	PollInterval   time.Duration
+	LegacyUpdates  bool
 }
 
 func ParseServer(args []string) (ServerConfig, error) {
@@ -81,6 +82,7 @@ func ParseAgent(args []string) (AgentConfig, error) {
 	address := fs.String("a", "localhost:8080", "server address")
 	reportInterval := fs.Int("r", 10, "report interval")
 	pollinterval := fs.Int("p", 2, "poll interval")
+	legacyUpdates := fs.Bool("l", false, "agent updates type")
 
 	err := fs.Parse(args)
 	if err != nil {
@@ -91,6 +93,7 @@ func ParseAgent(args []string) (AgentConfig, error) {
 		Address:        *address,
 		ReportInterval: time.Duration(*reportInterval) * time.Second,
 		PollInterval:   time.Duration(*pollinterval) * time.Second,
+		LegacyUpdates:  *legacyUpdates,
 	}
 
 	envAddress, ok := os.LookupEnv("ADDRESS")
@@ -115,6 +118,13 @@ func ParseAgent(args []string) (AgentConfig, error) {
 		}
 		cfg.PollInterval = time.Duration(seconds) * time.Second
 
+	}
+	if raw, ok := os.LookupEnv("LEGACY_UPDATES"); ok {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return AgentConfig{}, fmt.Errorf("parse LEGACY_UPDATES %q: %w", raw, err)
+		}
+		cfg.LegacyUpdates = value
 	}
 
 	return cfg, nil

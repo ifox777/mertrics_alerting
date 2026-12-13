@@ -3,8 +3,10 @@ package repository
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
+	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,6 +100,71 @@ func TestMemStorage_GetAll(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 21.5, gaugeValue)
 	assert.Equal(t, int64(5), counterValue)
+}
+
+func TestMemStorageUpdateBatchSkipsDuplicateReport(t *testing.T) {
+	ctx := t.Context()
+	storage := NewMemStorage()
+	require.NoError(t, storage.AddCounter(ctx, "PollCount", 10))
+
+	delta := int64(5)
+	batch := []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}}
+	const concurrentRequests = 8
+	var pending sync.WaitGroup
+	for range concurrentRequests {
+		pending.Go(func() {
+			assert.NoError(t, storage.UpdateBatch(ctx, "report-1", batch))
+		})
+	}
+	pending.Wait()
+
+	total, err := storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(15), total)
+
+	require.NoError(t, storage.UpdateBatch(ctx, "", batch))
+	require.NoError(t, storage.UpdateBatch(ctx, "", batch))
+	total, err = storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(25), total)
+}
+
+func TestMemStorageUpdateAndSaveDoesNotRecordReportOnSaveFailure(t *testing.T) {
+	ctx := t.Context()
+	storage := NewMemStorage()
+	require.NoError(t, storage.AddCounter(ctx, "PollCount", 10))
+
+	delta := int64(5)
+	batch := []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}}
+	update := func(next *MemStorage) error {
+		return next.UpdateBatch(ctx, "report-1", batch)
+	}
+
+	dir := filepath.Join(t.TempDir(), "snapshots")
+	path := filepath.Join(dir, "metrics.json")
+	require.ErrorIs(t, storage.UpdateAndSave(path, update), ErrSaveSnapshot)
+
+	total, err := storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(10), total)
+
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, storage.UpdateAndSave(path, update))
+
+	total, err = storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(15), total)
+
+	require.NoError(t, storage.UpdateAndSave(path, update))
+	total, err = storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(15), total)
+
+	restored := NewMemStorage()
+	require.NoError(t, restored.LoadFromFile(path))
+	total, err = restored.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(15), total)
 }
 
 func TestSaveToFileCounter(t *testing.T) {

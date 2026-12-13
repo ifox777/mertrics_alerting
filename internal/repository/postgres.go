@@ -23,6 +23,10 @@ const getAllSQL = `SELECT id, value, NULL::bigint FROM gauges
 UNION ALL
 SELECT id, NULL::double precision, value FROM counters`
 
+const recordReportSQL = `INSERT INTO processed_reports (report_id)
+VALUES ($1)
+ON CONFLICT (report_id) DO NOTHING`
+
 type PostgresStorage struct {
 	pool *pgxpool.Pool
 }
@@ -127,7 +131,11 @@ func (s *PostgresStorage) AddCounterAndGet(ctx context.Context, id string, delta
 	return total, nil
 }
 
-func (s *PostgresStorage) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
+func (s *PostgresStorage) UpdateBatch(ctx context.Context, reportID string, batch []models.Metrics) error {
+	if len(batch) == 0 {
+		return nil
+	}
+
 	ordered := slices.Clone(batch)
 	slices.SortStableFunc(ordered, func(a, b models.Metrics) int {
 		if byType := cmp.Compare(a.MType, b.MType); byType != 0 {
@@ -137,6 +145,16 @@ func (s *PostgresStorage) UpdateBatch(ctx context.Context, batch []models.Metric
 	})
 
 	return retryPostgresTransaction(ctx, s.pool, func(tx pgx.Tx) error {
+		if reportID != "" {
+			result, err := tx.Exec(ctx, recordReportSQL, reportID)
+			if err != nil {
+				return err
+			}
+			if result.RowsAffected() == 0 {
+				return nil
+			}
+		}
+
 		for _, metric := range ordered {
 			var err error
 			switch metric.MType {
@@ -145,11 +163,12 @@ func (s *PostgresStorage) UpdateBatch(ctx context.Context, batch []models.Metric
 			case models.Counter:
 				_, err = tx.Exec(ctx, addCounterSQL, metric.ID, *metric.Delta)
 			}
+
 			if err != nil {
 				return err
 			}
-		}
 
+		}
 		return nil
 	})
 }

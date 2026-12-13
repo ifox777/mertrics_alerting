@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"time"
 
+	cryptorand "crypto/rand"
+
 	"github.com/ifox777/metrics-alerting/internal/agent"
 	"github.com/ifox777/metrics-alerting/internal/config"
 	models "github.com/ifox777/metrics-alerting/internal/model"
@@ -22,11 +24,22 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	runAgent(context.Background(), cfg, readMetrics, agent.SendBatch)
+	send := agent.SendBatch
+	if cfg.LegacyUpdates {
+		send = func(ctx context.Context, address, _ string, batch []models.Metrics) error {
+			return agent.SendLegacyBatch(ctx, address, batch)
+		}
+	}
+	runAgent(context.Background(), cfg, readMetrics, send)
 }
 
-func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[string]float64, send func(string, []models.Metrics) error) {
+type pendingReport struct {
+	id        string
+	batch     []models.Metrics
+	pollCount int64
+}
+
+func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[string]float64, send func(context.Context, string, string, []models.Metrics) error) {
 	lastPoll := time.Now()
 	lastReport := lastPoll
 	ticker := time.NewTicker(time.Second)
@@ -35,7 +48,7 @@ func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[st
 	metrics := collect()
 	pollCount := int64(1)
 	var lastSentPollCount int64
-	var pendingPollCount int64
+	var pending *pendingReport
 	var result <-chan error
 
 	for {
@@ -45,10 +58,16 @@ func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[st
 		case err := <-result:
 			result = nil
 			if err != nil {
-				log.Println(err)
-			} else {
-				lastSentPollCount = pendingPollCount
+				log.Printf("send report %s: %v", pending.id, err)
+				if cfg.LegacyUpdates {
+					pending = nil
+				}
+				continue
 			}
+
+			lastSentPollCount = pending.pollCount
+			pending = nil
+
 		case tick := <-ticker.C:
 			if tick.Sub(lastPoll) >= cfg.PollInterval {
 				metrics = collect()
@@ -58,29 +77,41 @@ func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[st
 			if result != nil || tick.Sub(lastReport) < cfg.ReportInterval {
 				continue
 			}
-			batch := make([]models.Metrics, 0, len(metrics)+1)
-			for name, value := range metrics {
+
+			if pending == nil {
+				batch := make([]models.Metrics, 0, len(metrics)+1)
+				for name, value := range metrics {
+					batch = append(batch, models.Metrics{
+						ID:    name,
+						MType: models.Gauge,
+						Value: &value,
+					})
+				}
+
+				delta := pollCount - lastSentPollCount
 				batch = append(batch, models.Metrics{
-					ID:    name,
-					MType: models.Gauge,
-					Value: &value,
+					ID:    "PollCount",
+					MType: models.Counter,
+					Delta: &delta,
 				})
+
+				pending = &pendingReport{
+					id:        cryptorand.Text(),
+					batch:     batch,
+					pollCount: pollCount,
+				}
 			}
 
-			delta := pollCount - lastSentPollCount
-			batch = append(batch, models.Metrics{
-				ID:    "PollCount",
-				MType: models.Counter,
-				Delta: &delta,
-			})
-
-			pendingPollCount = pollCount
 			lastReport = tick
 			done := make(chan error, 1)
 			result = done
-			go func() {
-				done <- send(cfg.Address, batch)
-			}()
+
+			go func(report *pendingReport) {
+				deliveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+
+				done <- send(deliveryCtx, cfg.Address, report.id, report.batch)
+			}(pending)
 		}
 	}
 }

@@ -107,8 +107,9 @@ func (m *MemStorage) UpdateAndSave(path string, update func(*MemStorage) error) 
 	defer m.mu.Unlock()
 
 	next := &MemStorage{
-		gauges:   maps.Clone(m.gauges),
-		counters: maps.Clone(m.counters),
+		gauges:           maps.Clone(m.gauges),
+		counters:         maps.Clone(m.counters),
+		processedReports: maps.Clone(m.processedReports),
 	}
 	if err := update(next); err != nil {
 		return err
@@ -117,6 +118,8 @@ func (m *MemStorage) UpdateAndSave(path string, update func(*MemStorage) error) 
 		return fmt.Errorf("%w: %w", ErrSaveSnapshot, err)
 	}
 
-	m.gauges, m.counters = next.gauges, next.counters
+	m.gauges = next.gauges
+	m.counters = next.counters
+	m.processedReports = next.processedReports
 	return nil
 }

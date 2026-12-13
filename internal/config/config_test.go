@@ -13,7 +13,7 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 
-	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN"} {
+	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "LEGACY_UPDATES", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN"} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
 	}
@@ -206,6 +206,32 @@ func TestParseServerRepeatedCalls(t *testing.T) {
 	require.Equal(t, wantServerConfig("localhost:8080"), afterError)
 
 	require.Equal(t, wantServerConfig("localhost:9090"), first)
+}
+
+func TestParseAgentLegacyUpdates(t *testing.T) {
+	clearConfigEnv(t)
+
+	cfg, err := config.ParseAgent(nil)
+	require.NoError(t, err)
+	require.False(t, cfg.LegacyUpdates)
+
+	cfg, err = config.ParseAgent([]string{"-l"})
+	require.NoError(t, err)
+	require.True(t, cfg.LegacyUpdates)
+
+	t.Setenv("LEGACY_UPDATES", "false")
+	cfg, err = config.ParseAgent([]string{"-l"})
+	require.NoError(t, err)
+	require.False(t, cfg.LegacyUpdates)
+
+	t.Setenv("LEGACY_UPDATES", "true")
+	cfg, err = config.ParseAgent(nil)
+	require.NoError(t, err)
+	require.True(t, cfg.LegacyUpdates)
+
+	t.Setenv("LEGACY_UPDATES", "invalid")
+	_, err = config.ParseAgent(nil)
+	require.ErrorContains(t, err, "LEGACY_UPDATES")
 }
 
 func TestParseAgentRepeatedCalls(t *testing.T) {

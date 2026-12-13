@@ -25,7 +25,7 @@ func (s failingMetricsService) AddCounter(context.Context, string, int64) (int64
 	return 0, s.err
 }
 
-func (s failingMetricsService) UpdateBatch(context.Context, []models.Metrics) error {
+func (s failingMetricsService) UpdateBatch(context.Context, string, []models.Metrics) error {
 	return s.err
 }
 

@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"syscall"
 	"testing"
@@ -40,6 +42,7 @@ func TestSendBatchRetry(t *testing.T) {
 				http.DefaultClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					times = append(times, time.Since(start))
 					require.Equal(t, "/updates/", r.URL.Path)
+					require.Equal(t, "report-a", r.Header.Get("Idempotency-Key"))
 					body, err := io.ReadAll(r.Body)
 					require.NoError(t, err)
 					require.NotEmpty(t, body)
@@ -59,7 +62,7 @@ func TestSendBatchRetry(t *testing.T) {
 				})}
 
 				delta := int64(2)
-				err := SendBatch("metrics.test:8080", []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
+				err := SendBatch(t.Context(), "metrics.test:8080", "report-a", []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
 				if tt.wantError {
 					require.Error(t, err)
 				} else {
@@ -69,4 +72,24 @@ func TestSendBatchRetry(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSendBatchTimesOutWaitingForResponse(t *testing.T) {
+	requestReceived := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		requestReceived <- struct{}{}
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	delta := int64(2)
+	address := strings.TrimPrefix(server.URL, "http://")
+	err := SendBatch(ctx, address, "report-a", []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, requestReceived, 1)
 }

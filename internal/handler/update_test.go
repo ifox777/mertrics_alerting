@@ -2,8 +2,9 @@ package handler
 
 import (
 	"context"
-	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +20,9 @@ type storageSpy struct {
 	counterName              string
 	counterDelta             int64
 	gaugeCalls, counterCalls int
+	batchCalls               int
+	reportID                 string
+	batch                    []models.Metrics
 }
 
 func (s *storageSpy) SetGauge(_ context.Context, id string, value float64) error {
@@ -47,8 +51,11 @@ func (s *storageSpy) GetAll(_ context.Context) (map[string]float64, map[string]i
 	return map[string]float64{}, map[string]int64{}, nil
 }
 
-func (*storageSpy) UpdateBatch(context.Context, []models.Metrics) error {
-	return errors.ErrUnsupported
+func (s *storageSpy) UpdateBatch(_ context.Context, reportID string, batch []models.Metrics) error {
+	s.batchCalls++
+	s.reportID = reportID
+	s.batch = batch
+	return nil
 }
 
 func TestUpdateHandler(t *testing.T) {
@@ -94,6 +101,36 @@ func TestUpdateHandler(t *testing.T) {
 
 			assert.Equal(t, tt.code, response.Code)
 			assert.Equal(t, tt.wantStorage, *spy)
+		})
+	}
+}
+
+func TestUpdatesHandlerForwardsReportID(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		reportID string
+	}{
+		{name: "with key", reportID: "report-a"},
+		{name: "without key"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			spy := &storageSpy{}
+			handler := NewHandler(service.NewMetrics(spy), nil)
+			body := strings.NewReader(`[{"id":"PollCount","type":"counter","delta":5}]`)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/updates/", body)
+			req.Header.Set("Content-Type", "application/json")
+			if tt.reportID != "" {
+				req.Header.Set("Idempotency-Key", tt.reportID)
+			}
+			resp := httptest.NewRecorder()
+
+			handler.UpdatesHandler(resp, req)
+
+			delta := int64(5)
+			assert.Equal(t, http.StatusOK, resp.Code)
+			assert.Equal(t, 1, spy.batchCalls)
+			assert.Equal(t, tt.reportID, spy.reportID)
+			assert.Equal(t, []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}}, spy.batch)
 		})
 	}
 }

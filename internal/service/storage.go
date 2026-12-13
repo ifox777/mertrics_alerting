@@ -12,5 +12,5 @@ type Storage interface {
 	GetGauge(ctx context.Context, id string) (float64, error)
 	GetCounter(ctx context.Context, id string) (int64, error)
 	GetAll(ctx context.Context) (map[string]float64, map[string]int64, error)
-	UpdateBatch(ctx context.Context, batch []models.Metrics) error
+	UpdateBatch(ctx context.Context, reportID string, batch []models.Metrics) error
 }

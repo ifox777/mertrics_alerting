@@ -9,16 +9,18 @@ import (
 )
 
 type MemStorage struct {
-	mu       sync.Mutex
-	saveMu   sync.Mutex
-	gauges   map[string]float64
-	counters map[string]int64
+	mu               sync.Mutex
+	saveMu           sync.Mutex
+	gauges           map[string]float64
+	counters         map[string]int64
+	processedReports map[string]struct{}
 }
 
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
-		gauges:   make(map[string]float64),
-		counters: make(map[string]int64),
+		gauges:           make(map[string]float64),
+		counters:         make(map[string]int64),
+		processedReports: make(map[string]struct{}),
 	}
 }
 
@@ -73,9 +75,19 @@ func (m *MemStorage) snapshot() (map[string]float64, map[string]int64) {
 	return maps.Clone(m.gauges), maps.Clone(m.counters)
 }
 
-func (m *MemStorage) UpdateBatch(_ context.Context, batch []models.Metrics) error {
+func (m *MemStorage) UpdateBatch(_ context.Context, reportID string, batch []models.Metrics) error {
+	if len(batch) == 0 {
+		return nil
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	if reportID != "" {
+		if _, processed := m.processedReports[reportID]; processed {
+			return nil
+		}
+	}
 
 	for _, metric := range batch {
 		switch metric.MType {
@@ -86,5 +98,8 @@ func (m *MemStorage) UpdateBatch(_ context.Context, batch []models.Metrics) erro
 		}
 	}
 
+	if reportID != "" {
+		m.processedReports[reportID] = struct{}{}
+	}
 	return nil
 }

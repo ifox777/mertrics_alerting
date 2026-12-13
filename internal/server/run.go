@@ -100,10 +100,10 @@ func Run(cfg config.ServerConfig) error {
 		}
 	}
 
-	handler := handler.NewHandler(api, db)
+	metricsHandler := handler.NewHandler(api, db)
 
 	server.Addr = cfg.Address
-	server.Handler = newRouter(handler, logger)
+	server.Handler = newRouter(metricsHandler, logger)
 
 	serverErr := make(chan error, 1)
 
@@ -146,12 +146,12 @@ func Run(cfg config.ServerConfig) error {
 	}
 }
 
-func (s *syncMetrics) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
+func (s *syncMetrics) UpdateBatch(ctx context.Context, reportID string, batch []models.Metrics) error {
 	if len(batch) == 0 {
 		return nil
 	}
 
 	return s.store.UpdateAndSave(s.path, func(storage *repository.MemStorage) error {
-		return service.NewMetrics(storage).UpdateBatch(ctx, batch)
+		return service.NewMetrics(storage).UpdateBatch(ctx, reportID, batch)
 	})
 }

@@ -109,7 +109,9 @@ func (h *Handler) UpdatesHandler(resp http.ResponseWriter, req *http.Request) {
 		writeJSONError(resp, http.StatusBadRequest, "expected exactly one JSON array")
 		return
 	}
-	if err := h.metrics.UpdateBatch(req.Context(), batch); err != nil {
+	reportID := req.Header.Get("Idempotency-Key")
+	if err := h.metrics.UpdateBatch(req.Context(), reportID, batch); err != nil {
+
 		if errors.Is(err, service.ErrInvalidMetric) {
 			writeJSONError(resp, http.StatusBadRequest, err.Error())
 			return

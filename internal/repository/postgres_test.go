@@ -12,6 +12,7 @@ import (
 
 	models "github.com/ifox777/metrics-alerting/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
@@ -121,12 +122,74 @@ func TestPostgresStorageBatchUsesStableLockOrder(t *testing.T) {
 		{ID: "a", MType: models.Counter, Delta: &delta},
 		{ID: "z", MType: models.Gauge, Value: &last},
 	}
-	require.NoError(t, storage.UpdateBatch(ctx, batch))
+	require.NoError(t, storage.UpdateBatch(ctx, "", batch))
 	require.Equal(t, []string{"counter:a", "counter:b", "gauge:a", "gauge:z", "gauge:z"}, writeOrder)
 	require.Equal(t, "z", batch[0].ID)
 	value, err := storage.GetGauge(ctx, "z")
 	require.NoError(t, err)
 	require.Equal(t, last, value)
+}
+
+func TestPostgresStorageUpdateBatchSkipsDuplicateReport(t *testing.T) {
+	storage := newTestPostgresStorage(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	const reportID = "report-1"
+	delta := int64(5)
+	batch := []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}}
+	require.NoError(t, storage.AddCounter(ctx, "PollCount", 10))
+	require.NoError(t, storage.UpdateBatch(ctx, reportID, batch))
+	require.NoError(t, storage.UpdateBatch(ctx, reportID, batch))
+
+	total, err := storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(15), total)
+
+	require.NoError(t, storage.UpdateBatch(ctx, "report-2", batch))
+	total, err = storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(20), total)
+}
+
+func TestPostgresStorageUpdateBatchRollsBackReportOnError(t *testing.T) {
+	storage := newTestPostgresStorage(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	const reportID = "report-to-retry"
+	const overflowCounter = "ZOverflow"
+	delta, overflowDelta := int64(5), int64(1)
+	batch := []models.Metrics{
+		{ID: "PollCount", MType: models.Counter, Delta: &delta},
+		{ID: overflowCounter, MType: models.Counter, Delta: &overflowDelta},
+	}
+	require.NoError(t, storage.AddCounter(ctx, "PollCount", 10))
+	require.NoError(t, storage.AddCounter(ctx, overflowCounter, math.MaxInt64))
+
+	// With the batch sorted by ID, the overflow happens after updating PollCount.
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, storage.UpdateBatch(ctx, reportID, batch), &pgErr)
+	require.Equal(t, "22003", pgErr.Code)
+
+	total, err := storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(10), total)
+
+	var recorded bool
+	err = storage.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM processed_reports WHERE report_id = $1)", reportID).Scan(&recorded)
+	require.NoError(t, err)
+	require.False(t, recorded)
+
+	require.NoError(t, storage.AddCounter(ctx, overflowCounter, -1))
+	require.NoError(t, storage.UpdateBatch(ctx, reportID, batch))
+
+	total, err = storage.GetCounter(ctx, "PollCount")
+	require.NoError(t, err)
+	require.Equal(t, int64(15), total)
+	total, err = storage.GetCounter(ctx, overflowCounter)
+	require.NoError(t, err)
+	require.Equal(t, int64(math.MaxInt64), total)
 }
 
 func newTestPostgresStorage(t *testing.T, maxConns int32) *PostgresStorage {

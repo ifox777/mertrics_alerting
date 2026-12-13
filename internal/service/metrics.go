@@ -72,7 +72,7 @@ func (m *Metrics) GetAll(ctx context.Context) (map[string]float64, map[string]in
 	return m.storage.GetAll(ctx)
 }
 
-func (m *Metrics) UpdateBatch(ctx context.Context, batch []models.Metrics) error {
+func (m *Metrics) UpdateBatch(ctx context.Context, reportID string, batch []models.Metrics) error {
 	if len(batch) == 0 {
 		return nil
 	}
@@ -94,5 +94,5 @@ func (m *Metrics) UpdateBatch(ctx context.Context, batch []models.Metrics) error
 			return fmt.Errorf("%w: unknown metric type %q", ErrInvalidMetric, metric.MType)
 		}
 	}
-	return m.storage.UpdateBatch(ctx, batch)
+	return m.storage.UpdateBatch(ctx, reportID, batch)
 }

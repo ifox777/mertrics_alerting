@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,41 +16,54 @@ import (
 	models "github.com/ifox777/metrics-alerting/internal/model"
 )
 
-func SendGauge(address, name string, gauge float64) error {
-	return sendMetric(address, models.Metrics{
+func SendGauge(ctx context.Context, address, name string, gauge float64) error {
+	return sendMetric(ctx, address, models.Metrics{
 		ID:    name,
 		MType: models.Gauge,
 		Value: &gauge,
 	})
 }
 
-func SendCounter(address, name string, delta int64) error {
-	return sendMetric(address, models.Metrics{
+func SendCounter(ctx context.Context, address, name string, delta int64) error {
+	return sendMetric(ctx, address, models.Metrics{
 		ID:    name,
 		MType: models.Counter,
 		Delta: &delta,
 	})
 }
 
-func SendBatch(address string, batch []models.Metrics) error {
+func SendBatch(ctx context.Context, address, reportID string, batch []models.Metrics) error {
 	if len(batch) == 0 {
 		return nil
 	}
 
-	if err := sendJSON(address, "/updates/", batch); err != nil {
+	if err := sendJSON(ctx, address, "/updates/", reportID, batch); err != nil {
 		return fmt.Errorf("send metrics batch to %s: %w", address, err)
 	}
 	return nil
 }
 
-func sendMetric(address string, metric models.Metrics) error {
-	if err := sendJSON(address, "/update", metric); err != nil {
+func SendLegacyBatch(ctx context.Context, address string, batch []models.Metrics) error {
+	if len(batch) == 0 {
+		return nil
+	}
+
+	for i := 0; i < len(batch); i++ {
+		if err := sendMetric(ctx, address, batch[i]); err != nil {
+			return fmt.Errorf("send metrics to %s: %w", address, err)
+		}
+	}
+	return nil
+}
+
+func sendMetric(ctx context.Context, address string, metric models.Metrics) error {
+	if err := sendJSON(ctx, address, "/update", "", metric); err != nil {
 		return fmt.Errorf("send %s %s to %s: %w", metric.MType, metric.ID, address, err)
 	}
 	return nil
 }
 
-func sendJSON(address, path string, payload any) error {
+func sendJSON(ctx context.Context, address, path, reportID string, payload any) error {
 	var body bytes.Buffer
 	gz := gzip.NewWriter(&body)
 
@@ -67,21 +81,32 @@ func sendJSON(address, path string, payload any) error {
 
 	retryDelays := [...]time.Duration{time.Second, 3 * time.Second, 5 * time.Second}
 	for attempt := 0; ; attempt++ {
-		err := postJSON(endpoint, body.Bytes())
+		err := postJSON(ctx, endpoint, reportID, body.Bytes())
 		if !isRetryableConnectionError(err) || attempt == len(retryDelays) {
 			return err
 		}
-		time.Sleep(retryDelays[attempt])
+		timer := time.NewTimer(retryDelays[attempt])
+		select {
+		case <-timer.C:
+			// Пауза закончилась. Цикл идет к след. попытке
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
 	}
 }
 
-func postJSON(endpoint string, body []byte) error {
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+func postJSON(ctx context.Context, endpoint, reportID string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
+	if reportID != "" {
+		req.Header.Set("Idempotency-Key", reportID)
+		req.GetBody = nil
+	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
