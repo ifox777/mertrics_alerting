@@ -14,19 +14,22 @@ type ServerConfig struct {
 	StoreInterval   time.Duration
 	FileStoragePath string
 	Restore         bool
+	DatabaseDSN     string
 }
 
 type AgentConfig struct {
 	Address        string
 	ReportInterval time.Duration
 	PollInterval   time.Duration
+	LegacyUpdates  bool
 }
 
 func ParseServer(args []string) (ServerConfig, error) {
 	fs := flag.NewFlagSet("flag", flag.ContinueOnError)
 	address := fs.String("a", "localhost:8080", "server address")
 	interval := fs.String("i", "300", "store interval in seconds")
-	filePath := fs.String("f", "metrics.json", "metrics storage file")
+	filePath := fs.String("f", "", "metrics storage file")
+	databaseDSN := fs.String("d", "", "database destination")
 	restore := fs.Bool("r", true, "restore metrics from file on startup")
 
 	if err := fs.Parse(args); err != nil {
@@ -52,12 +55,16 @@ func ParseServer(args []string) (ServerConfig, error) {
 		StoreInterval:   time.Duration(seconds) * time.Second,
 		FileStoragePath: *filePath,
 		Restore:         *restore,
+		DatabaseDSN:     *databaseDSN,
 	}
 	if value, ok := os.LookupEnv("ADDRESS"); ok {
 		cfg.Address = value
 	}
 	if value, ok := os.LookupEnv("FILE_STORAGE_PATH"); ok {
 		cfg.FileStoragePath = value
+	}
+	if value, ok := os.LookupEnv("DATABASE_DSN"); ok {
+		cfg.DatabaseDSN = value
 	}
 	if raw, ok := os.LookupEnv("RESTORE"); ok {
 		value, err := strconv.ParseBool(raw)
@@ -75,6 +82,7 @@ func ParseAgent(args []string) (AgentConfig, error) {
 	address := fs.String("a", "localhost:8080", "server address")
 	reportInterval := fs.Int("r", 10, "report interval")
 	pollinterval := fs.Int("p", 2, "poll interval")
+	legacyUpdates := fs.Bool("l", false, "agent updates type")
 
 	err := fs.Parse(args)
 	if err != nil {
@@ -85,6 +93,7 @@ func ParseAgent(args []string) (AgentConfig, error) {
 		Address:        *address,
 		ReportInterval: time.Duration(*reportInterval) * time.Second,
 		PollInterval:   time.Duration(*pollinterval) * time.Second,
+		LegacyUpdates:  *legacyUpdates,
 	}
 
 	envAddress, ok := os.LookupEnv("ADDRESS")
@@ -109,6 +118,13 @@ func ParseAgent(args []string) (AgentConfig, error) {
 		}
 		cfg.PollInterval = time.Duration(seconds) * time.Second
 
+	}
+	if raw, ok := os.LookupEnv("LEGACY_UPDATES"); ok {
+		value, err := strconv.ParseBool(raw)
+		if err != nil {
+			return AgentConfig{}, fmt.Errorf("parse LEGACY_UPDATES %q: %w", raw, err)
+		}
+		cfg.LegacyUpdates = value
 	}
 
 	return cfg, nil

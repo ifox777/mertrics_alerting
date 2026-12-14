@@ -32,10 +32,15 @@ type pageData struct {
 }
 
 func (h *Handler) ListHandler(resp http.ResponseWriter, req *http.Request) {
-	gauses, counters := h.metrics.GetAll()
+	gauges, counters, err := h.metrics.GetAll(req.Context())
+	if err != nil {
+		log.Printf("read metrics: %v", err)
+		http.Error(resp, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
 
 	data := pageData{
-		Gauges:   gauses,
+		Gauges:   gauges,
 		Counters: counters,
 	}
 	tmpl, err := template.New("metrics").Parse(page)

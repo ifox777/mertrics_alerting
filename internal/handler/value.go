@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,12 +13,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	models "github.com/ifox777/metrics-alerting/internal/model"
+	"github.com/ifox777/metrics-alerting/internal/repository"
+	"github.com/ifox777/metrics-alerting/internal/service"
 )
 
 func (h *Handler) ValueHandler(resp http.ResponseWriter, req *http.Request) {
-	value, err := h.metrics.Value(chi.URLParam(req, "type"), chi.URLParam(req, "name"))
+	value, err := h.metrics.Value(req.Context(), chi.URLParam(req, "type"), chi.URLParam(req, "name"))
 	if err != nil {
-		http.Error(resp, "Not found", http.StatusNotFound)
+		if errors.Is(err, repository.ErrMetricNotFound) || errors.Is(err, service.ErrInvalidMetric) {
+			http.Error(resp, "Not found", http.StatusNotFound)
+			return
+		}
+		log.Printf("read metric: %v", err)
+		http.Error(resp, "could not read metric", http.StatusInternalServerError)
 		return
 	}
 
@@ -49,9 +57,14 @@ func (h *Handler) ValueJSONHandler(resp http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	raw, err := h.metrics.Value(query.MType, query.ID)
+	raw, err := h.metrics.Value(req.Context(), query.MType, query.ID)
 	if err != nil {
-		writeJSONError(resp, http.StatusNotFound, "metric not found")
+		if errors.Is(err, repository.ErrMetricNotFound) {
+			writeJSONError(resp, http.StatusNotFound, "metric not found")
+			return
+		}
+		log.Printf("read metric: %v", err)
+		writeJSONError(resp, http.StatusInternalServerError, "could not read metric")
 		return
 	}
 

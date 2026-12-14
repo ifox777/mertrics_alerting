@@ -7,6 +7,7 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/ifox777/metrics-alerting/internal/handler"
 	"github.com/ifox777/metrics-alerting/internal/middleware"
+
 	"go.uber.org/zap"
 )
 
@@ -24,6 +25,8 @@ func newRouter(h *handler.Handler, logger *zap.Logger) http.Handler {
 	r.Post("/value/", h.ValueJSONHandler)
 	r.Get("/value/{type}/{name}", h.ValueHandler)
 	r.Get("/", h.ListHandler)
+	r.Get("/ping", h.PingHandler)
+	r.Post("/updates/", h.UpdatesHandler)
 
 	return r
 }

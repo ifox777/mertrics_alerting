@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -14,7 +15,11 @@ func (m *MemStorage) SaveToFile(path string) error {
 	m.saveMu.Lock()
 	defer m.saveMu.Unlock()
 
-	gauges, counters := m.GetAll()
+	gauges, counters := m.snapshot()
+	return saveMetricsFile(path, gauges, counters)
+}
+
+func saveMetricsFile(path string, gauges map[string]float64, counters map[string]int64) error {
 	metrics := make([]models.Metrics, 0, len(gauges)+len(counters))
 
 	for id, value := range gauges {
@@ -96,11 +101,25 @@ func (m *MemStorage) LoadFromFile(path string) error {
 var ErrSaveSnapshot = errors.New("save metrics snapshot")
 
 func (m *MemStorage) UpdateAndSave(path string, update func(*MemStorage) error) error {
-	if err := update(m); err != nil {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	next := &MemStorage{
+		gauges:           maps.Clone(m.gauges),
+		counters:         maps.Clone(m.counters),
+		processedReports: maps.Clone(m.processedReports),
+	}
+	if err := update(next); err != nil {
 		return err
 	}
-	if err := m.SaveToFile(path); err != nil {
+	if err := saveMetricsFile(path, next.gauges, next.counters); err != nil {
 		return fmt.Errorf("%w: %w", ErrSaveSnapshot, err)
 	}
+
+	m.gauges = next.gauges
+	m.counters = next.counters
+	m.processedReports = next.processedReports
 	return nil
 }

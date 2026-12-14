@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/ifox777/metrics-alerting/internal/repository"
 	"github.com/ifox777/metrics-alerting/internal/service"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestValueHandler(t *testing.T) {
@@ -30,13 +33,13 @@ func TestValueHandler(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			storage := repository.NewMemStorage()
-			storage.SetGauge("temperature", 21.5)
-			storage.SetGauge("zero", 0)
-			storage.AddCounter("PollCount", 2)
-			storage.AddCounter("PollCount", 3)
-			storage.AddCounter("zero", 0)
+			require.NoError(t, storage.SetGauge(t.Context(), "temperature", 21.5))
+			require.NoError(t, storage.SetGauge(t.Context(), "zero", 0))
+			require.NoError(t, storage.AddCounter(t.Context(), "PollCount", 2))
+			require.NoError(t, storage.AddCounter(t.Context(), "PollCount", 3))
+			require.NoError(t, storage.AddCounter(t.Context(), "zero", 0))
 
-			h := NewHandler(service.NewMetrics(storage))
+			h := NewHandler(service.NewMetrics(storage), nil)
 
 			router := chi.NewRouter()
 			router.Get("/value/{type}/{name}", h.ValueHandler)
@@ -55,12 +58,12 @@ func TestValueHandler(t *testing.T) {
 
 func TestValueJSONHandler(t *testing.T) {
 	storage := repository.NewMemStorage()
-	storage.SetGauge("Alloc", 0)
-	storage.SetGauge("Temperature", 21.5)
-	storage.AddCounter("PollCount", 2)
-	storage.AddCounter("PollCount", 3)
+	require.NoError(t, storage.SetGauge(t.Context(), "Alloc", 0))
+	require.NoError(t, storage.SetGauge(t.Context(), "Temperature", 21.5))
+	require.NoError(t, storage.AddCounter(t.Context(), "PollCount", 2))
+	require.NoError(t, storage.AddCounter(t.Context(), "PollCount", 3))
 
-	h := NewHandler(service.NewMetrics(storage))
+	h := NewHandler(service.NewMetrics(storage), nil)
 	router := chi.NewRouter()
 	router.Post("/value", h.ValueJSONHandler)
 
@@ -92,10 +95,18 @@ func TestValueJSONHandler(t *testing.T) {
 	}
 }
 
+type storageWithoutCounterRead struct {
+	service.Storage
+}
+
+func (storageWithoutCounterRead) GetCounter(context.Context, string) (int64, error) {
+	return 0, errors.ErrUnsupported
+}
+
 func TestUpdateJSONHandlerCounter(t *testing.T) {
 	storage := repository.NewMemStorage()
-	storage.AddCounter("PollCount", 10)
-	h := NewHandler(service.NewMetrics(storage))
+	require.NoError(t, storage.AddCounter(t.Context(), "PollCount", 10))
+	h := NewHandler(service.NewMetrics(storageWithoutCounterRead{Storage: storage}), nil)
 
 	body := strings.NewReader(`{"id":"PollCount","type":"counter","delta":5}`)
 	req := httptest.NewRequest(http.MethodPost, "/update", body)

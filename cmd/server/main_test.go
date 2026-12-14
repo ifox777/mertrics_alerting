@@ -81,6 +81,20 @@ func TestServerSignals(t *testing.T) {
 	}
 }
 
+func TestServerPingWithoutDatabase(t *testing.T) {
+	address := unusedServerAddress(t)
+	t.Setenv("ADDRESS", address)
+	t.Setenv("DATABASE_DSN", "")
+	process := startServerProcess(t, address)
+	waitForServer(t, process, address)
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	response, err := client.Get("http://" + address + "/ping")
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusInternalServerError, response.StatusCode)
+}
+
 type serverProcess struct {
 	cmd     *exec.Cmd
 	output  bytes.Buffer
@@ -88,7 +102,7 @@ type serverProcess struct {
 	waitErr error
 }
 
-func startServerProcess(t *testing.T, address string) *serverProcess {
+func startServerProcess(t *testing.T, address string, envOverrides ...string) *serverProcess {
 	t.Helper()
 
 	process := &serverProcess{done: make(chan struct{})}
@@ -96,8 +110,11 @@ func startServerProcess(t *testing.T, address string) *serverProcess {
 	process.cmd.Env = append(os.Environ(),
 		serverHelperEnv+"=1",
 		serverAddressEnv+"="+address,
+		"ADDRESS="+address,
+		"DATABASE_DSN=",
 		"FILE_STORAGE_PATH="+filepath.Join(t.TempDir(), "metrics.json"),
 	)
+	process.cmd.Env = append(process.cmd.Env, envOverrides...)
 
 	process.cmd.Stdout = &process.output
 	process.cmd.Stderr = &process.output
@@ -197,4 +214,56 @@ func TestUpdateJSONZeroGauge(t *testing.T) {
 	value, err := io.ReadAll(get.Body)
 	require.NoError(t, err)
 	require.Equal(t, "0", string(value))
+}
+
+const validMetricsBatch = `[
+		{"id":"Alloc","type":"gauge","value":0},
+		{"id":"PollCount","type":"counter","delta":10},
+		{"id":"PollCount","type":"counter","delta":5}
+	]`
+
+func TestServerBatchUpdate(t *testing.T) {
+	process, baseURL := runStorageServer(t, "FILE_STORAGE_PATH=", "STORE_INTERVAL=0", "RESTORE=false")
+	postMetricsBatch(t, baseURL, validMetricsBatch, http.StatusOK)
+
+	gauge := requestStorage(t, http.MethodGet, baseURL+"/value/gauge/Alloc", http.StatusOK)
+	require.Equal(t, "0", gauge)
+	counter := requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "15", counter)
+
+	postMetricsBatch(t, baseURL, `[
+		{"id":"PollCount","type":"counter","delta":7},
+		{"id":"Invalid","type":"gauge"}
+	]`, http.StatusBadRequest)
+	counter = requestStorage(t, http.MethodGet, baseURL+"/value/counter/PollCount", http.StatusOK)
+	require.Equal(t, "15", counter)
+
+	t.Run("concurrent batches", func(t *testing.T) {
+		for range 8 {
+			t.Run("increment", func(t *testing.T) {
+				t.Parallel()
+				postMetricsBatch(t, baseURL, `[{"id":"Concurrent","type":"counter","delta":1}]`, http.StatusOK)
+			})
+		}
+	})
+	counter = requestStorage(t, http.MethodGet, baseURL+"/value/counter/Concurrent", http.StatusOK)
+	require.Equal(t, "8", counter)
+
+	stopStorageServer(t, process)
+}
+
+func postMetricsBatch(t *testing.T, baseURL, batch string, wantStatus int) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, baseURL+"/updates/", strings.NewReader(batch))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, wantStatus, resp.StatusCode, "POST /updates/: %s", body)
 }

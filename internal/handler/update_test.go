@@ -1,10 +1,15 @@
 package handler
 
 import (
+	"context"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	models "github.com/ifox777/metrics-alerting/internal/model"
+	"github.com/ifox777/metrics-alerting/internal/repository"
 	"github.com/ifox777/metrics-alerting/internal/service"
 	"github.com/stretchr/testify/assert"
 )
@@ -15,30 +20,42 @@ type storageSpy struct {
 	counterName              string
 	counterDelta             int64
 	gaugeCalls, counterCalls int
+	batchCalls               int
+	reportID                 string
+	batch                    []models.Metrics
 }
 
-func (s *storageSpy) SetGauge(id string, value float64) {
+func (s *storageSpy) SetGauge(_ context.Context, id string, value float64) error {
 	s.gaugeName = id
 	s.gaugeValue = value
 	s.gaugeCalls++
+	return nil
 }
 
-func (s *storageSpy) AddCounter(id string, delta int64) {
+func (s *storageSpy) AddCounterAndGet(_ context.Context, id string, delta int64) (int64, error) {
 	s.counterName = id
 	s.counterDelta = delta
 	s.counterCalls++
+	return delta, nil
 }
 
-func (s *storageSpy) GetGauge(id string) (float64, bool) {
-	return 0, false
+func (s *storageSpy) GetGauge(_ context.Context, id string) (float64, error) {
+	return 0, repository.ErrMetricNotFound
 }
 
-func (s *storageSpy) GetCounter(id string) (int64, bool) {
-	return 0, false
+func (s *storageSpy) GetCounter(_ context.Context, id string) (int64, error) {
+	return 0, repository.ErrMetricNotFound
 }
 
-func (s *storageSpy) GetAll() (map[string]float64, map[string]int64) {
-	return map[string]float64{}, map[string]int64{}
+func (s *storageSpy) GetAll(_ context.Context) (map[string]float64, map[string]int64, error) {
+	return map[string]float64{}, map[string]int64{}, nil
+}
+
+func (s *storageSpy) UpdateBatch(_ context.Context, reportID string, batch []models.Metrics) error {
+	s.batchCalls++
+	s.reportID = reportID
+	s.batch = batch
+	return nil
 }
 
 func TestUpdateHandler(t *testing.T) {
@@ -71,7 +88,7 @@ func TestUpdateHandler(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			spy := &storageSpy{}
 
-			handler := NewHandler(service.NewMetrics(spy))
+			handler := NewHandler(service.NewMetrics(spy), nil)
 			router := chi.NewRouter()
 			router.Post("/update/*", handler.UpdateHandler)
 
@@ -84,6 +101,36 @@ func TestUpdateHandler(t *testing.T) {
 
 			assert.Equal(t, tt.code, response.Code)
 			assert.Equal(t, tt.wantStorage, *spy)
+		})
+	}
+}
+
+func TestUpdatesHandlerForwardsReportID(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		reportID string
+	}{
+		{name: "with key", reportID: "report-a"},
+		{name: "without key"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			spy := &storageSpy{}
+			handler := NewHandler(service.NewMetrics(spy), nil)
+			body := strings.NewReader(`[{"id":"PollCount","type":"counter","delta":5}]`)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/updates/", body)
+			req.Header.Set("Content-Type", "application/json")
+			if tt.reportID != "" {
+				req.Header.Set("Idempotency-Key", tt.reportID)
+			}
+			resp := httptest.NewRecorder()
+
+			handler.UpdatesHandler(resp, req)
+
+			delta := int64(5)
+			assert.Equal(t, http.StatusOK, resp.Code)
+			assert.Equal(t, 1, spy.batchCalls)
+			assert.Equal(t, tt.reportID, spy.reportID)
+			assert.Equal(t, []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}}, spy.batch)
 		})
 	}
 }
