@@ -103,7 +103,7 @@ func Run(cfg config.ServerConfig) error {
 	metricsHandler := handler.NewHandler(api, db)
 
 	server.Addr = cfg.Address
-	server.Handler = newRouter(metricsHandler, logger)
+	server.Handler = newRouter(metricsHandler, logger, cfg.Key)
 
 	serverErr := make(chan error, 1)
 

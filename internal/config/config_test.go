@@ -13,7 +13,7 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 
-	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "LEGACY_UPDATES", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN"} {
+	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "LEGACY_UPDATES", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY"} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
 	}
@@ -304,6 +304,47 @@ func TestEnvOverridesFlags(t *testing.T) {
 		ReportInterval: 7 * time.Second,
 		PollInterval:   4 * time.Second,
 	}, agent)
+}
+
+func TestParseKey(t *testing.T) {
+	clearConfigEnv(t)
+
+	tests := []struct {
+		name    string
+		args    []string
+		env     string
+		setEnv  bool
+		want    string
+		wantErr bool
+	}{
+		{name: "default"},
+		{name: "flag", args: []string{"-k=flag-key"}, want: "flag-key"},
+		{name: "separate flag argument", args: []string{"-k", "flag-key"}, want: "flag-key"},
+		{name: "environment", env: "env-key", setEnv: true, want: "env-key"},
+		{name: "environment overrides flag", args: []string{"-k=flag-key"}, env: "env-key", setEnv: true, want: "env-key"},
+		{name: "empty environment overrides flag", args: []string{"-k=flag-key"}, setEnv: true},
+		{name: "missing flag argument", args: []string{"-k"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.setEnv {
+				t.Setenv("KEY", tt.env)
+			}
+
+			server, serverErr := config.ParseServer(tt.args)
+			agent, agentErr := config.ParseAgent(tt.args)
+			if tt.wantErr {
+				require.Error(t, serverErr)
+				require.Error(t, agentErr)
+				return
+			}
+			require.NoError(t, serverErr)
+			require.NoError(t, agentErr)
+			require.Equal(t, tt.want, server.Key)
+			require.Equal(t, tt.want, agent.Key)
+		})
+	}
 }
 
 func TestParseServerStoreInterval(t *testing.T) {

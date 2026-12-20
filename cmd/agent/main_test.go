@@ -28,16 +28,17 @@ func TestAgentKeepsPollingDuringDelivery(t *testing.T) {
 				var polls atomic.Int64
 				type observedReport struct {
 					id    string
+					key   string
 					batch []models.Metrics
 				}
 				reports := make(chan observedReport)
 				results := make(chan error)
-				cfg := config.AgentConfig{PollInterval: time.Second, ReportInterval: time.Second}
+				cfg := config.AgentConfig{PollInterval: time.Second, ReportInterval: time.Second, Key: "test-key"}
 				go runAgent(ctx, cfg, func() map[string]float64 {
 					return map[string]float64{"Alloc": float64(polls.Add(1))}
-				}, func(deliveryCtx context.Context, _, reportID string, batch []models.Metrics) error {
+				}, func(deliveryCtx context.Context, _, reportID, key string, batch []models.Metrics) error {
 					select {
-					case reports <- observedReport{id: reportID, batch: batch}:
+					case reports <- observedReport{id: reportID, key: key, batch: batch}:
 					case <-deliveryCtx.Done():
 						return deliveryCtx.Err()
 					}
@@ -62,6 +63,7 @@ func TestAgentKeepsPollingDuringDelivery(t *testing.T) {
 
 				first := nextReport()
 				require.NotEmpty(t, first.id)
+				require.Equal(t, cfg.Key, first.key)
 				require.Equal(t, models.Counter, first.batch[1].MType)
 				require.EqualValues(t, 2, *first.batch[1].Delta)
 				time.Sleep(8 * time.Second)
@@ -81,6 +83,7 @@ func TestAgentKeepsPollingDuringDelivery(t *testing.T) {
 					second = nextReport()
 				}
 				require.NotEqual(t, first.id, second.id)
+				require.Equal(t, cfg.Key, second.key)
 				require.Equal(t, int64(*second.batch[0].Value)-*first.batch[1].Delta, *second.batch[1].Delta)
 				require.GreaterOrEqual(t, *second.batch[0].Value, float64(10))
 			})
@@ -98,7 +101,7 @@ func TestAgentStartsAnotherReportAfterDeliveryDeadline(t *testing.T) {
 		cfg := config.AgentConfig{PollInterval: time.Second, ReportInterval: time.Second}
 		go runAgent(ctx, cfg, func() map[string]float64 {
 			return map[string]float64{"Alloc": 21.5}
-		}, func(deliveryCtx context.Context, _, _ string, _ []models.Metrics) error {
+		}, func(deliveryCtx context.Context, _, _, _ string, _ []models.Metrics) error {
 			starts <- time.Now()
 			<-deliveryCtx.Done()
 			err := deliveryCtx.Err()

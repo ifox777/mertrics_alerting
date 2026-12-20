@@ -26,8 +26,8 @@ func main() {
 	}
 	send := agent.SendBatch
 	if cfg.LegacyUpdates {
-		send = func(ctx context.Context, address, _ string, batch []models.Metrics) error {
-			return agent.SendLegacyBatch(ctx, address, batch)
+		send = func(ctx context.Context, address, _, key string, batch []models.Metrics) error {
+			return agent.SendLegacyBatch(ctx, address, key, batch)
 		}
 	}
 	runAgent(context.Background(), cfg, readMetrics, send)
@@ -39,7 +39,7 @@ type pendingReport struct {
 	pollCount int64
 }
 
-func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[string]float64, send func(context.Context, string, string, []models.Metrics) error) {
+func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[string]float64, send func(context.Context, string, string, string, []models.Metrics) error) {
 	lastPoll := time.Now()
 	lastReport := lastPoll
 	ticker := time.NewTicker(time.Second)
@@ -110,7 +110,7 @@ func runAgent(ctx context.Context, cfg config.AgentConfig, collect func() map[st
 				deliveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
 
-				done <- send(deliveryCtx, cfg.Address, report.id, report.batch)
+				done <- send(deliveryCtx, cfg.Address, report.id, cfg.Key, report.batch)
 			}(pending)
 		}
 	}
