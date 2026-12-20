@@ -11,11 +11,13 @@ import (
 	"go.uber.org/zap"
 )
 
-func newRouter(h *handler.Handler, logger *zap.Logger) http.Handler {
+func newRouter(h *handler.Handler, logger *zap.Logger, key string) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestLogger(logger))
+	r.Use(middleware.SignResponse(key))
 	r.Use(chimiddleware.Compress(5, "application/json", "text/html"))
+	r.Use(middleware.VerifyRequest(key))
 	r.Use(middleware.DecompressRequest)
 
 	r.Post("/update/*", h.UpdateHandler)

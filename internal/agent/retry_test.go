@@ -17,6 +17,7 @@ import (
 )
 
 func TestSendBatchRetry(t *testing.T) {
+	const key = "test-key"
 	allAttempts := []time.Duration{0, time.Second, 4 * time.Second, 9 * time.Second}
 	for _, tt := range []struct {
 		name        string
@@ -46,6 +47,7 @@ func TestSendBatchRetry(t *testing.T) {
 					body, err := io.ReadAll(r.Body)
 					require.NoError(t, err)
 					require.NotEmpty(t, body)
+					checkRequestSignature(t, r, body, key)
 					require.NoError(t, r.Body.Close())
 					if firstBody == nil {
 						firstBody = body
@@ -62,7 +64,7 @@ func TestSendBatchRetry(t *testing.T) {
 				})}
 
 				delta := int64(2)
-				err := SendBatch(t.Context(), "metrics.test:8080", "report-a", []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
+				err := SendBatch(t.Context(), "metrics.test:8080", "report-a", key, []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
 				if tt.wantError {
 					require.Error(t, err)
 				} else {
@@ -89,7 +91,7 @@ func TestSendBatchTimesOutWaitingForResponse(t *testing.T) {
 	defer cancel()
 	delta := int64(2)
 	address := strings.TrimPrefix(server.URL, "http://")
-	err := SendBatch(ctx, address, "report-a", []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
+	err := SendBatch(ctx, address, "report-a", "", []models.Metrics{{ID: "PollCount", MType: models.Counter, Delta: &delta}})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Len(t, requestReceived, 1)
 }
