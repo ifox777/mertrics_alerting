@@ -13,7 +13,7 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 
-	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "LEGACY_UPDATES", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY"} {
+	for _, key := range []string{"ADDRESS", "REPORT_INTERVAL", "POLL_INTERVAL", "LEGACY_UPDATES", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY", "RATE_LIMIT"} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
 	}
@@ -86,49 +86,49 @@ func TestParseAgent(t *testing.T) {
 		{
 			name: "defaults with nil arguments",
 			want: config.AgentConfig{
-				Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second,
+				Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 			},
 		},
 		{
 			name: "defaults with empty arguments",
 			args: []string{},
 			want: config.AgentConfig{
-				Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second,
+				Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 			},
 		},
 		{
 			name: "custom address preserves intervals",
 			args: []string{"-a", "localhost:9090"},
 			want: config.AgentConfig{
-				Address: "localhost:9090", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second,
+				Address: "localhost:9090", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 			},
 		},
 		{
 			name: "custom report interval in seconds",
 			args: []string{"-r", "3"},
 			want: config.AgentConfig{
-				Address: "localhost:8080", ReportInterval: 3 * time.Second, PollInterval: 2 * time.Second,
+				Address: "localhost:8080", ReportInterval: 3 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 			},
 		},
 		{
 			name: "custom poll interval in seconds",
 			args: []string{"-p", "5"},
 			want: config.AgentConfig{
-				Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 5 * time.Second,
+				Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 5 * time.Second, RateLimit: 1,
 			},
 		},
 		{
 			name: "all flags",
 			args: []string{"-a", "127.0.0.1:9090", "-r", "7", "-p", "3"},
 			want: config.AgentConfig{
-				Address: "127.0.0.1:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second,
+				Address: "127.0.0.1:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second, RateLimit: 1,
 			},
 		},
 		{
 			name: "all flags with equals signs",
 			args: []string{"-p=4", "-r=9", "-a=localhost:9091"},
 			want: config.AgentConfig{
-				Address: "localhost:9091", ReportInterval: 9 * time.Second, PollInterval: 4 * time.Second,
+				Address: "localhost:9091", ReportInterval: 9 * time.Second, PollInterval: 4 * time.Second, RateLimit: 1,
 			},
 		},
 		{name: "unknown flag", args: []string{"-unknown"}, wantErr: true},
@@ -215,12 +215,12 @@ func TestParseAgentLegacyUpdates(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, cfg.LegacyUpdates)
 
-	cfg, err = config.ParseAgent([]string{"-l"})
+	cfg, err = config.ParseAgent([]string{"-legacy-updates"})
 	require.NoError(t, err)
 	require.True(t, cfg.LegacyUpdates)
 
 	t.Setenv("LEGACY_UPDATES", "false")
-	cfg, err = config.ParseAgent([]string{"-l"})
+	cfg, err = config.ParseAgent([]string{"-legacy-updates"})
 	require.NoError(t, err)
 	require.False(t, cfg.LegacyUpdates)
 
@@ -239,13 +239,13 @@ func TestParseAgentRepeatedCalls(t *testing.T) {
 	first, err := config.ParseAgent([]string{"-a", "localhost:9090", "-r", "7", "-p", "3"})
 	require.NoError(t, err)
 	require.Equal(t, config.AgentConfig{
-		Address: "localhost:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second,
+		Address: "localhost:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second, RateLimit: 1,
 	}, first)
 
 	defaults, err := config.ParseAgent(nil)
 	require.NoError(t, err)
 	require.Equal(t, config.AgentConfig{
-		Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second,
+		Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 	}, defaults)
 
 	_, err = config.ParseAgent([]string{"-a", "localhost:9091", "-r", "8", "-p", "invalid"})
@@ -254,10 +254,10 @@ func TestParseAgentRepeatedCalls(t *testing.T) {
 	afterError, err := config.ParseAgent(nil)
 	require.NoError(t, err)
 	require.Equal(t, config.AgentConfig{
-		Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second,
+		Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 	}, afterError)
 	require.Equal(t, config.AgentConfig{
-		Address: "localhost:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second,
+		Address: "localhost:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second, RateLimit: 1,
 	}, first)
 }
 
@@ -266,7 +266,7 @@ func TestParsersIndependent(t *testing.T) {
 	agent, err := config.ParseAgent([]string{"-a", "localhost:9090", "-r", "7", "-p", "3"})
 	require.NoError(t, err)
 	require.Equal(t, config.AgentConfig{
-		Address: "localhost:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second,
+		Address: "localhost:9090", ReportInterval: 7 * time.Second, PollInterval: 3 * time.Second, RateLimit: 1,
 	}, agent)
 
 	server, err := config.ParseServer([]string{"-a", "localhost:9091"})
@@ -279,7 +279,7 @@ func TestParsersIndependent(t *testing.T) {
 	agentDefaults, err := config.ParseAgent(nil)
 	require.NoError(t, err)
 	require.Equal(t, config.AgentConfig{
-		Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second,
+		Address: "localhost:8080", ReportInterval: 10 * time.Second, PollInterval: 2 * time.Second, RateLimit: 1,
 	}, agentDefaults)
 
 	serverDefaults, err := config.ParseServer(nil)
@@ -303,6 +303,7 @@ func TestEnvOverridesFlags(t *testing.T) {
 		Address:        "localhost:9090",
 		ReportInterval: 7 * time.Second,
 		PollInterval:   4 * time.Second,
+		RateLimit:      1,
 	}, agent)
 }
 
@@ -343,6 +344,49 @@ func TestParseKey(t *testing.T) {
 			require.NoError(t, agentErr)
 			require.Equal(t, tt.want, server.Key)
 			require.Equal(t, tt.want, agent.Key)
+		})
+	}
+}
+
+func TestParseAgentRateLimit(t *testing.T) {
+	clearConfigEnv(t)
+
+	tests := []struct {
+		name    string
+		args    []string
+		env     string
+		setEnv  bool
+		want    int
+		wantErr bool
+	}{
+		{name: "default", want: 1},
+		{name: "flag", args: []string{"-l=3"}, want: 3},
+		{name: "separate flag argument", args: []string{"-l", "3"}, want: 3},
+		{name: "environment", env: "4", setEnv: true, want: 4},
+		{name: "environment overrides flag", args: []string{"-l=2"}, env: "4", setEnv: true, want: 4},
+		{name: "valid environment overrides zero flag", args: []string{"-l=0"}, env: "4", setEnv: true, want: 4},
+		{name: "zero flag", args: []string{"-l=0"}, wantErr: true},
+		{name: "negative flag", args: []string{"-l=-1"}, wantErr: true},
+		{name: "nonnumeric flag", args: []string{"-l=abc"}, wantErr: true},
+		{name: "missing flag argument", args: []string{"-l"}, wantErr: true},
+		{name: "zero environment overrides valid flag", args: []string{"-l=3"}, env: "0", setEnv: true, wantErr: true},
+		{name: "negative environment", env: "-1", setEnv: true, wantErr: true},
+		{name: "nonnumeric environment", env: "abc", setEnv: true, wantErr: true},
+		{name: "empty environment", setEnv: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.setEnv {
+				t.Setenv("RATE_LIMIT", tt.env)
+			}
+
+			cfg, err := config.ParseAgent(tt.args)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, cfg.RateLimit)
 		})
 	}
 }

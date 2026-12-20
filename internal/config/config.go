@@ -24,6 +24,7 @@ type AgentConfig struct {
 	PollInterval   time.Duration
 	LegacyUpdates  bool
 	Key            string
+	RateLimit      int
 }
 
 func ParseServer(args []string) (ServerConfig, error) {
@@ -90,7 +91,8 @@ func ParseAgent(args []string) (AgentConfig, error) {
 	key := fs.String("k", "", "key")
 	reportInterval := fs.Int("r", 10, "report interval")
 	pollinterval := fs.Int("p", 2, "poll interval")
-	legacyUpdates := fs.Bool("l", false, "agent updates type")
+	rateLimit := fs.Int("l", 1, "request limit")
+	legacyUpdates := fs.Bool("legacy-updates", false, "agent updates type")
 
 	err := fs.Parse(args)
 	if err != nil {
@@ -103,6 +105,7 @@ func ParseAgent(args []string) (AgentConfig, error) {
 		PollInterval:   time.Duration(*pollinterval) * time.Second,
 		LegacyUpdates:  *legacyUpdates,
 		Key:            *key,
+		RateLimit:      *rateLimit,
 	}
 
 	envAddress, ok := os.LookupEnv("ADDRESS")
@@ -131,6 +134,18 @@ func ParseAgent(args []string) (AgentConfig, error) {
 		}
 		cfg.PollInterval = time.Duration(seconds) * time.Second
 
+	}
+	envRateLimit, ok := os.LookupEnv("RATE_LIMIT")
+	if ok {
+		cfg.RateLimit, err = strconv.Atoi(envRateLimit)
+		if err != nil {
+			return AgentConfig{}, fmt.Errorf("parse RATE_LIMIT: %w", err)
+		}
+
+	}
+
+	if cfg.RateLimit <= 0 {
+		return AgentConfig{}, fmt.Errorf("RATE_LIMIT must be > 0")
 	}
 	if raw, ok := os.LookupEnv("LEGACY_UPDATES"); ok {
 		value, err := strconv.ParseBool(raw)
